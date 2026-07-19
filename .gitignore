@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.qa/
+.pnpm-store/
+.agents/
+.env
+.env.local
+*.log
