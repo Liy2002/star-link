@@ -1,4 +1,4 @@
-export const beamColors = ['#168BFF', '#00B0F0', '#2FA7FF', '#4CC9FF', '#73D4FF', '#A6E6FF', '#2876FF', '#3CFEFF']
+export const beamColors = ['#2DA8FF', '#4CB8FF', '#6C9CFF', '#1F87FF', '#78BFFF', '#397BFF', '#8CCBFF', '#5EA4FF']
 
 export const satellites = [
   { id: 'SL-4821', distance: 562, beam: 'B-07A', center: '31.230°N / 121.474°E', radiusKm: 135, start: 28, width: 31, active: true, orbit: 0 },

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 72" role="img" aria-labelledby="title desc">
+  <title id="title">轨道通信卫星</title>
+  <desc id="desc">带双侧太阳能板、银色星体与通信天线的卫星图标</desc>
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#143b70"/>
+      <stop offset="0.5" stop-color="#287bc2"/>
+      <stop offset="1" stop-color="#0a254c"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.48" stop-color="#cfe6f6"/>
+      <stop offset="1" stop-color="#6e8aa5"/>
+    </linearGradient>
+    <radialGradient id="dish" cx="35%" cy="28%" r="72%">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.62" stop-color="#b7d5e9"/>
+      <stop offset="1" stop-color="#6889a8"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-70%" width="180%" height="240%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feFlood flood-color="#58d9ff" flood-opacity="0.65"/>
+      <feComposite in2="blur" operator="in"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g filter="url(#glow)" stroke-linejoin="round">
+    <path d="M8 25h36v22H8z" fill="url(#panel)" stroke="#8fdfff" stroke-width="1.4"/>
+    <path d="M76 25h36v22H76z" fill="url(#panel)" stroke="#8fdfff" stroke-width="1.4"/>
+    <g fill="none" stroke="#70b9e8" stroke-width="0.8" opacity="0.9">
+      <path d="M20 25v22M32 25v22M88 25v22M100 25v22"/>
+      <path d="M8 32.3h36M8 39.6h36M76 32.3h36M76 39.6h36"/>
+    </g>
+    <path d="M44 31h8v10h-8zM68 31h8v10h-8z" fill="#91bdd8" stroke="#ddf5ff" stroke-width="1"/>
+    <path d="M51 21l9-5 9 5v30l-9 5-9-5z" fill="url(#body)" stroke="#f3fbff" stroke-width="1.5"/>
+    <path d="M54 26h12M54 34h12M54 42h12" fill="none" stroke="#6d91ac" stroke-width="1" opacity="0.8"/>
+    <path d="M60 16V9" stroke="#eafaff" stroke-width="2"/>
+    <circle cx="60" cy="7.5" r="2.5" fill="#8ce5ff" stroke="#ffffff" stroke-width="1"/>
+    <path d="M57 52l-5 10M63 52l5 10" stroke="#c5e7f8" stroke-width="2"/>
+    <path d="M46 64c4-8 9-11 14-11s10 3 14 11c-8-3-20-3-28 0z" fill="url(#dish)" stroke="#f5fdff" stroke-width="1.4"/>
+    <circle cx="60" cy="57" r="2" fill="#47d7ff"/>
+  </g>
+</svg>
