@@ -6,10 +6,11 @@ import {
   Cartesian3,
   Color,
   DistanceDisplayCondition,
+  DirectionalLight,
+  DynamicAtmosphereLightingType,
   HeadingPitchRange,
   HeightReference,
   HorizontalOrigin,
-  GridImageryProvider,
   ImageryLayer,
   Ion,
   IonWorldImageryStyle,
@@ -20,7 +21,6 @@ import {
   OpenStreetMapImageryProvider,
   PolygonHierarchy,
   PolylineGlowMaterialProperty,
-  PostProcessStage,
   Quaternion,
   ScreenSpaceEventType,
   TileMapServiceImageryProvider,
@@ -35,13 +35,13 @@ import {
   Bell,
   Box,
   ChartNoAxesCombined,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleGauge,
   Crosshair,
   Database,
   Plane,
-  Expand,
-  Focus,
   Layers3,
   LocateFixed,
   Map as MapIcon,
@@ -51,11 +51,9 @@ import {
   Pause,
   Play,
   Plus,
-  Radio,
   RefreshCcw,
   RotateCcw,
   Satellite,
-  ScanLine,
   Search,
   Settings,
   ShieldCheck,
@@ -73,9 +71,14 @@ import {
   cells,
   directionAssets,
   hourlyDetections,
+  monitoringStations,
   satellites,
   terminals,
 } from './data/mockData.js'
+
+const MONITORING_STATION_MARKER = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><circle cx="64" cy="64" r="50" fill="#06172c" fill-opacity="0.96" stroke="#dff8ff" stroke-width="8"/><circle cx="64" cy="64" r="34" fill="#35b8ff" stroke="#078bd6" stroke-width="4"/></svg>',
+)}`
 
 const NAV_ITEMS = [
   { id: 'downlink', label: '下行监测', icon: Satellite },
@@ -109,9 +112,9 @@ function StatusDot({ tone = 'cyan', pulse = false }) {
   return <span className={`status-dot status-${tone} ${pulse ? 'is-pulsing' : ''}`} aria-hidden="true" />
 }
 
-function Panel({ title, titleMeta, eyebrow, action, className = '', children }) {
+function Panel({ id, title, titleMeta, eyebrow, action, className = '', children }) {
   return (
-    <section className={`panel ${className}`}>
+    <section id={id} className={`panel ${className}`}>
       <header className="panel-header">
         <div className="panel-title-wrap">
           <div>
@@ -238,15 +241,91 @@ function CellRow({ cell, selected, onSelect }) {
   )
 }
 
+// Earth-only rendering profile mirrored from the local reference project.
+const EARTH_EXPOSURE = 1.38
+const EARTH_SURFACE_CONTRAST = 1.22
+const EARTH_SURFACE_SATURATION = 1.46
+const EARTH_SHADOW_GAMMA = 0.72
+const EARTH_LIGHT_INTENSITY = 1.42
+const EARTH_SHADOW_FILL = 0.74
+const EARTH_NEAR_DETAIL_START = 7_500_000
+const EARTH_NEAR_DETAIL_END = 1_500_000
+const EARTH_NEAR_EXPOSURE = 1.3
+const EARTH_NEAR_CONTRAST = 1.08
+const EARTH_NEAR_SATURATION = 1.3
+const EARTH_NEAR_SHADOW_GAMMA = 0.9
+const ATMOSPHERE_INTENSITY = 15.8
+const ATMOSPHERE_WIDTH = 1.08
+
+function applyEarthRenderingProfile(viewer, enhanced) {
+  const globe = viewer.scene.globe
+  const atmosphere = viewer.scene.skyAtmosphere
+
+  globe.baseColor = Color.fromCssColorString(enhanced ? '#035B92' : '#050608')
+  globe.maximumScreenSpaceError = enhanced ? 0.7 : 1.7
+  globe.enableLighting = enhanced
+  globe.lambertDiffuseMultiplier = enhanced ? 1.18 : 0.9
+  globe.vertexShadowDarkness = enhanced ? EARTH_SHADOW_FILL : 0.3
+  globe.showGroundAtmosphere = enhanced
+  globe.dynamicAtmosphereLighting = false
+  globe.dynamicAtmosphereLightingFromSun = false
+
+  if (!atmosphere) return
+  atmosphere.show = enhanced
+  atmosphere.perFragmentAtmosphere = enhanced
+  atmosphere.atmosphereLightIntensity = enhanced ? ATMOSPHERE_INTENSITY : 0
+  atmosphere.atmosphereRayleighScaleHeight = 10_000 * ATMOSPHERE_WIDTH
+  atmosphere.atmosphereMieScaleHeight = 3_200 * ATMOSPHERE_WIDTH
+  atmosphere.hueShift = enhanced ? -0.035 : 0
+  atmosphere.saturationShift = enhanced ? 0.28 : -1
+  atmosphere.brightnessShift = enhanced ? 0.16 : -1
+}
+
+function applyEarthDetailProfile(viewer, imageryLayer, isOfflineFallback, enhanced) {
+  if (!viewer || viewer.isDestroyed() || !enhanced || !imageryLayer) return
+
+  const farProfile = isOfflineFallback
+    ? { brightness: EARTH_EXPOSURE + 0.04, contrast: 1.14, saturation: 1.22, gamma: 0.78 }
+    : {
+        brightness: EARTH_EXPOSURE,
+        contrast: EARTH_SURFACE_CONTRAST,
+        saturation: EARTH_SURFACE_SATURATION,
+        gamma: EARTH_SHADOW_GAMMA,
+      }
+  const nearProfile = isOfflineFallback
+    ? { brightness: 1.34, contrast: 1.06, saturation: 1.14, gamma: 0.92 }
+    : {
+        brightness: EARTH_NEAR_EXPOSURE,
+        contrast: EARTH_NEAR_CONTRAST,
+        saturation: EARTH_NEAR_SATURATION,
+        gamma: EARTH_NEAR_SHADOW_GAMMA,
+      }
+  const cameraHeight = viewer.camera.positionCartographic?.height ?? Number.POSITIVE_INFINITY
+  const nearBlend = CesiumMath.clamp(
+    (EARTH_NEAR_DETAIL_START - cameraHeight) / (EARTH_NEAR_DETAIL_START - EARTH_NEAR_DETAIL_END),
+    0,
+    1,
+  )
+  const interpolate = (farValue, nearValue) => farValue + (nearValue - farValue) * nearBlend
+
+  imageryLayer.alpha = 1
+  imageryLayer.brightness = interpolate(farProfile.brightness, nearProfile.brightness)
+  imageryLayer.contrast = interpolate(farProfile.contrast, nearProfile.contrast)
+  imageryLayer.saturation = interpolate(farProfile.saturation, nearProfile.saturation)
+  imageryLayer.gamma = interpolate(farProfile.gamma, nearProfile.gamma)
+  viewer.scene.globe.enableLighting = true
+  viewer.scene.requestRender()
+}
+
 const ORBIT_CONFIGS = [
-  { altitude: 380000, inclination: 35, offset: [-0.48, 0.28], displayPhase: -64, descending: false, layer: 'L1 低轨', color: '#32D6FF' },
-  { altitude: 455000, inclination: 41, offset: [0.56, 0.2], displayPhase: -43, descending: true, layer: 'L1 低轨', color: '#25B8FF' },
-  { altitude: 560000, inclination: 48, offset: [-0.42, -0.36], displayPhase: -22, descending: false, layer: 'L2 中低轨', color: '#2A91FF' },
-  { altitude: 690000, inclination: 54, offset: [0.38, -0.42], displayPhase: 18, descending: true, layer: 'L2 中低轨', color: '#407DFF' },
-  { altitude: 840000, inclination: 61, offset: [-0.62, 0.14], displayPhase: 39, descending: false, layer: 'L3 中轨', color: '#3EC9F5' },
-  { altitude: 1010000, inclination: 69, offset: [0.5, 0.34], displayPhase: 61, descending: true, layer: 'L3 中轨', color: '#3077E8' },
-  { altitude: 1220000, inclination: 78, offset: [-0.32, -0.5], displayPhase: 84, descending: false, layer: 'L4 高轨', color: '#53E1E5' },
-  { altitude: 1480000, inclination: 87, offset: [0.44, -0.22], displayPhase: 110, descending: true, layer: 'L4 高轨', color: '#3569D8' },
+  { altitude: 380000, inclination: 35, offset: [-0.48, 0.28], descending: false, layer: 'L1 低轨', color: '#32D6FF' },
+  { altitude: 455000, inclination: 41, offset: [0.56, 0.2], descending: true, layer: 'L1 低轨', color: '#25B8FF' },
+  { altitude: 560000, inclination: 48, offset: [-0.42, -0.36], descending: false, layer: 'L2 中低轨', color: '#2A91FF' },
+  { altitude: 690000, inclination: 54, offset: [0.38, -0.42], descending: true, layer: 'L2 中低轨', color: '#407DFF' },
+  { altitude: 840000, inclination: 61, offset: [-0.62, 0.14], descending: false, layer: 'L3 中轨', color: '#3EC9F5' },
+  { altitude: 1010000, inclination: 69, offset: [0.5, 0.34], descending: true, layer: 'L3 中轨', color: '#3077E8' },
+  { altitude: 1220000, inclination: 78, offset: [-0.32, -0.5], descending: false, layer: 'L4 高轨', color: '#53E1E5' },
+  { altitude: 1480000, inclination: 87, offset: [0.44, -0.22], descending: true, layer: 'L4 高轨', color: '#3569D8' },
 ]
 
 const SATELLITE_LABEL_OFFSETS = [
@@ -319,7 +398,6 @@ function getOrbitDefinition(satellite, index, altitudeOverride) {
     altitude: altitudeOverride ?? config.altitude,
     layer: config.layer,
     color: config.color,
-    displayPhase: config.displayPhase,
   }
 }
 
@@ -338,12 +416,9 @@ function orbitGeodeticPosition(definition, phase = definition.phase) {
   }
 }
 
-function getSatelliteVisualPosition(satellite, index, nearCoverage = false) {
+function getSatelliteVisualPosition(satellite, index) {
   const definition = getOrbitDefinition(satellite, index)
-  const phase = nearCoverage
-    ? definition.phase
-    : definition.phase + CesiumMath.toRadians(definition.displayPhase)
-  const position = orbitGeodeticPosition(definition, phase)
+  const position = orbitGeodeticPosition(definition, definition.phase)
   return {
     longitude: CesiumMath.toDegrees(position.longitude),
     latitude: CesiumMath.toDegrees(position.latitude),
@@ -557,19 +632,20 @@ function focusCellPolygon(viewer, longitude, latitude, radiusMeters = 5200) {
   })
 }
 
-function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mode, onReady, onCameraChange, onBlankClick }) {
+function CesiumGlobe({ selectedIds, selectedCell, visibleSatelliteIds, monitoringStation, layersVisible, resetSignal, mode, onReady, onCameraChange, onBlankClick }) {
   const mountRef = useRef(null)
   const viewerRef = useRef(null)
   const naturalLayerRef = useRef(null)
-  const globeGridLayerRef = useRef(null)
-  const globeToneStageRef = useRef(null)
   const osmLayerRef = useRef(null)
+  const offlineFallbackRef = useRef(false)
   const satelliteEntitiesRef = useRef(new globalThis.Map())
   const beamEntitiesRef = useRef([])
   const cellEntityRef = useRef(null)
   const previousSelectedIdsRef = useRef(selectedIds)
   const selectedIdsRef = useRef(selectedIds)
   const selectedCellRef = useRef(selectedCell)
+  const visibleSatelliteIdsRef = useRef(visibleSatelliteIds)
+  const monitoringStationRef = useRef(monitoringStation)
   const modeRef = useRef(mode)
   const readyRef = useRef(onReady)
   const cameraChangeRef = useRef(onCameraChange)
@@ -579,6 +655,8 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
   useEffect(() => { modeRef.current = mode }, [mode])
   useEffect(() => { selectedIdsRef.current = selectedIds }, [selectedIds])
   useEffect(() => { selectedCellRef.current = selectedCell }, [selectedCell])
+  useEffect(() => { visibleSatelliteIdsRef.current = visibleSatelliteIds }, [visibleSatelliteIds])
+  useEffect(() => { monitoringStationRef.current = monitoringStation }, [monitoringStation])
   useEffect(() => { readyRef.current = onReady }, [onReady])
   useEffect(() => { cameraChangeRef.current = onCameraChange }, [onCameraChange])
   useEffect(() => { blankClickRef.current = onBlankClick }, [onBlankClick])
@@ -588,6 +666,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
     if (!mount) return undefined
     let disposed = false
     let removeCameraListener = null
+    let removeCameraChangedListener = null
     let resizeObserver = null
     let creditObserver = null
     let resizeRecenterTimer = null
@@ -629,25 +708,27 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
       viewerRef.current = viewer
       viewer.useBrowserRecommendedResolution = false
       viewer.resolutionScale = Math.min(Math.max(window.devicePixelRatio || 1, 1.2), 1.5)
-      viewer.scene.backgroundColor = Color.fromCssColorString('#020713')
       viewer.scene.highDynamicRange = false
       viewer.scene.postProcessStages.fxaa.enabled = true
       viewer.scene.msaaSamples = 2
       viewer.scene.shadowMap.enabled = false
-      viewer.scene.globe.baseColor = Color.fromCssColorString('#020B20')
-      viewer.scene.globe.enableLighting = false
+      const lightOrigin = Cartesian3.normalize(
+        Cartesian3.fromDegrees(58, 48, 1),
+        new Cartesian3(),
+      )
+      viewer.scene.light = new DirectionalLight({
+        direction: Cartesian3.negate(lightOrigin, new Cartesian3()),
+        color: Color.fromCssColorString('#D8ECFF'),
+        intensity: EARTH_LIGHT_INTENSITY,
+      })
+      viewer.scene.atmosphere.dynamicLighting = DynamicAtmosphereLightingType.SCENE_LIGHT
       viewer.scene.globe.dynamicAtmosphereLighting = false
       viewer.scene.globe.dynamicAtmosphereLightingFromSun = false
       viewer.scene.globe.showGroundAtmosphere = true
-      viewer.scene.globe.maximumScreenSpaceError = 1.05
-      viewer.scene.globe.depthTestAgainstTerrain = false
+      viewer.scene.globe.depthTestAgainstTerrain = true
       viewer.scene.fog.enabled = false
       viewer.scene.skyAtmosphere.show = true
-      viewer.scene.skyAtmosphere.atmosphereLightIntensity = 12
-      // Shift the natural cyan limb into a restrained deep-space blue halo.
-      viewer.scene.skyAtmosphere.hueShift = 0.1
-      viewer.scene.skyAtmosphere.saturationShift = 0.5
-      viewer.scene.skyAtmosphere.brightnessShift = -0.14
+      applyEarthRenderingProfile(viewer, modeRef.current !== 'city')
       const bloom = viewer.scene.postProcessStages.bloom
       if (bloom?.uniforms) {
         bloom.enabled = false
@@ -693,7 +774,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           style: IonWorldImageryStyle.AERIAL,
         })
       } catch (error) {
-        console.warn('Cesium 全球航空影像加载失败，切换到内置地球底图。', error)
+        console.warn('Cesium 高清地球影像加载失败，已切换到内置离线底图。', error)
         isOfflineFallback = true
         globalProvider = await TileMapServiceImageryProvider.fromUrl(
           buildModuleUrl('Assets/Textures/NaturalEarthII'),
@@ -706,66 +787,14 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
       }
       const globalLayer = viewer.imageryLayers.addImageryProvider(globalProvider)
       globalLayer.show = modeRef.current !== 'city'
-      globalLayer.alpha = 1
-      globalLayer.brightness = isOfflineFallback ? 1.02 : 0.98
-      globalLayer.contrast = isOfflineFallback ? 1.24 : 1.3
-      globalLayer.saturation = 0
-      globalLayer.gamma = isOfflineFallback ? 0.94 : 0.92
+      applyEarthDetailProfile(
+        viewer,
+        globalLayer,
+        isOfflineFallback,
+        modeRef.current !== 'city',
+      )
       naturalLayerRef.current = globalLayer
-
-      const globeGridLayer = viewer.imageryLayers.addImageryProvider(new GridImageryProvider({
-        cells: 12,
-        color: Color.fromCssColorString('#398DFF').withAlpha(0.1),
-        glowColor: Color.fromCssColorString('#3ABFFF').withAlpha(0.014),
-        glowWidth: 0.5,
-        backgroundColor: Color.TRANSPARENT,
-      }))
-      globeGridLayer.show = modeRef.current !== 'city'
-      globeGridLayer.alpha = 0.14
-      globeGridLayerRef.current = globeGridLayer
-
-      const globeToneStage = viewer.scene.postProcessStages.add(new PostProcessStage({
-        name: 'deep-space-blue-globe-tone',
-        fragmentShader: `
-          uniform sampler2D colorTexture;
-          uniform sampler2D depthTexture;
-          in vec2 v_textureCoordinates;
-
-          void main(void) {
-            vec4 source = texture(colorTexture, v_textureCoordinates);
-            float depth = czm_unpackDepth(texture(depthTexture, v_textureCoordinates));
-            float isSceneGeometry = 1.0 - step(0.999999, depth);
-            float luminance = dot(source.rgb, vec3(0.2126, 0.7152, 0.0722));
-
-            float landSignal = smoothstep(0.035, 0.135, luminance);
-            float landTexture = pow(clamp(luminance, 0.0, 1.0), 0.78);
-            float fineDetail = clamp((abs(dFdx(luminance)) + abs(dFdy(luminance))) * 2.4, 0.0, 0.06);
-
-            vec3 ocean = vec3(0.0015, 0.008, 0.036)
-              + vec3(0.0, luminance * 0.014, luminance * 0.05);
-            vec3 landLow = vec3(0.028, 0.066, 0.17);
-            vec3 landHigh = vec3(0.22, 0.38, 0.64);
-            vec3 land = mix(landLow, landHigh, smoothstep(0.028, 0.72, landTexture));
-            float citySignal = smoothstep(0.36, 0.86, luminance);
-            land += vec3(0.18, 0.43, 0.96) * fineDetail * 1.5;
-            land += vec3(0.48, 0.66, 0.94) * citySignal * 0.13;
-            land *= mix(0.94, 1.26, smoothstep(0.1, 0.56, luminance));
-            vec3 earthColor = mix(ocean, land, landSignal);
-
-            float blueBias = source.b - source.r;
-            float signalStrength = max(source.g, source.b);
-            float colorRange = max(source.r, max(source.g, source.b)) - min(source.r, min(source.g, source.b));
-            float keepSignal = smoothstep(0.1, 0.25, blueBias)
-              * smoothstep(0.07, 0.22, colorRange)
-              * smoothstep(0.34, 0.7, signalStrength);
-            float keepBrightNeutral = (1.0 - smoothstep(0.02, 0.11, colorRange)) * smoothstep(0.88, 0.995, luminance);
-            vec3 styledGeometry = mix(earthColor, source.rgb, max(keepSignal, keepBrightNeutral));
-            out_FragColor = vec4(mix(source.rgb, styledGeometry, isSceneGeometry), source.a);
-          }
-        `,
-      }))
-      globeToneStage.enabled = modeRef.current !== 'city'
-      globeToneStageRef.current = globeToneStage
+      offlineFallbackRef.current = isOfflineFallback
 
       const osmLayer = ImageryLayer.fromProviderAsync(
         Promise.resolve(new OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/' })),
@@ -782,6 +811,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
       const initialVisualMetrics = getCesiumVisualMetrics(mount.clientWidth)
       satellites.forEach((satellite, index) => {
         const isPrimaryOrbitTrack = true
+        const isReportedByStation = visibleSatelliteIdsRef.current.includes(satellite.id)
         const orbitPositions = createOrbitPositions(satellite, index)
         const groundOrbitPositions = createOrbitPositions(satellite, index, 1200)
         const visual = getSatelliteVisualPosition(satellite, index)
@@ -800,7 +830,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
             }),
           },
         })
-        track.show = modeRef.current !== 'city' && isPrimaryOrbitTrack
+        track.show = modeRef.current !== 'city' && isPrimaryOrbitTrack && isReportedByStation
         const orbitNodes = ORBIT_NODE_STEPS.map((step, nodeIndex) => {
           const node = viewer.entities.add({
             id: `orbit-node-${satellite.id}-${nodeIndex}`,
@@ -814,7 +844,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
               distanceDisplayCondition: new DistanceDisplayCondition(0, 28_000_000),
             },
           })
-          node.show = modeRef.current !== 'city' && isPrimaryOrbitTrack
+          node.show = modeRef.current !== 'city' && isPrimaryOrbitTrack && isReportedByStation
           return node
         })
         const groundTrack = viewer.entities.add({
@@ -828,7 +858,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
             }),
           },
         })
-        groundTrack.show = modeRef.current === 'city' && isPrimaryOrbitTrack
+        groundTrack.show = modeRef.current === 'city' && isPrimaryOrbitTrack && isReportedByStation
         const marker = viewer.entities.add({
           id: satellite.id,
           position,
@@ -849,7 +879,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
             scaleByDistance: new NearFarScalar(500000, 1.45, 22000000, 0.55),
           },
           label: {
-            text: `${satellite.id}  ${satellite.beam}\n${visual.layer} · ${Math.round(visual.altitude / 1000)} km`,
+            text: `${satellite.id}  ${satellite.beam}`,
             show: true,
             font: cesiumLabelFont(initialVisualMetrics.satelliteLabel),
             fillColor: Color.fromCssColorString('#DDE2E7'),
@@ -867,6 +897,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
             distanceDisplayCondition: new DistanceDisplayCondition(0, 24_000_000),
           },
         })
+        marker.show = isReportedByStation
         satelliteEntitiesRef.current.set(satellite.id, {
           marker,
           track,
@@ -877,18 +908,25 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
         })
       })
 
+      const initialStation = monitoringStationRef.current
+      const stationSeed = initialStation ?? monitoringStations[0]
       viewer.entities.add({
-        id: 'SH-MSS-01',
-        position: Cartesian3.fromDegrees(121.4737, 31.2304, 80),
-        point: {
-          pixelSize: 11,
-          color: Color.fromCssColorString('#2DA8FF'),
-          outlineColor: Color.WHITE,
-          outlineWidth: 2,
+        id: 'monitoring-station',
+        position: Cartesian3.fromDegrees(stationSeed.longitude, stationSeed.latitude, 80),
+        show: Boolean(initialStation),
+        billboard: {
+          image: MONITORING_STATION_MARKER,
+          width: 16,
+          height: 16,
+          verticalOrigin: VerticalOrigin.CENTER,
           heightReference: HeightReference.RELATIVE_TO_GROUND,
+          scaleByDistance: new NearFarScalar(120_000, 1, 9_000_000, 0.5),
+          translucencyByDistance: new NearFarScalar(120_000, 1, 9_000_000, 0.82),
+          distanceDisplayCondition: new DistanceDisplayCondition(0, 18_000_000),
+          disableDepthTestDistance: 0,
         },
         label: {
-          text: 'SH-MSS-01  监测站',
+          text: `${stationSeed.id}  ${stationSeed.shortName}`,
           font: cesiumLabelFont(initialVisualMetrics.auxiliaryLabel),
           fillColor: Color.fromCssColorString('#D4EEFF'),
           outlineColor: Color.BLACK,
@@ -899,19 +937,17 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           distanceDisplayCondition: new DistanceDisplayCondition(0, 4200000),
         },
       })
-      viewer.entities.add({
-        position: Cartesian3.fromDegrees(121.4737, 31.2304, 0),
-        ellipse: {
-          semiMajorAxis: 118000,
-          semiMinorAxis: 118000,
-          material: Color.fromCssColorString('#2DA8FF').withAlpha(0.025),
-          outline: true,
-          outlineColor: Color.fromCssColorString('#2DA8FF').withAlpha(0.52),
-        },
-      })
-
+      const updateEarthImageryForCamera = () => {
+        applyEarthDetailProfile(
+          viewer,
+          naturalLayerRef.current,
+          offlineFallbackRef.current,
+          modeRef.current !== 'city',
+        )
+      }
       const updateCameraReadout = () => {
         const position = viewer.camera.positionCartographic
+        updateEarthImageryForCamera()
         cameraChangeRef.current?.({
           height: position.height,
           latitude: CesiumMath.toDegrees(position.latitude),
@@ -932,7 +968,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           marker.billboard.height = Math.round(iconWidth * 0.64)
           marker.label.font = cesiumLabelFont(metrics.satelliteLabel)
         })
-        const station = viewer.entities.getById('SH-MSS-01')
+        const station = viewer.entities.getById('monitoring-station')
         if (station?.label) station.label.font = cesiumLabelFont(metrics.auxiliaryLabel)
         viewer.entities.values.forEach((entity) => {
           if (!entity.label) return
@@ -949,6 +985,10 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           }
         })
       }
+      removeCameraChangedListener = viewer.camera.changed.addEventListener(() => {
+        updateEarthImageryForCamera()
+        viewer.scene.requestRender()
+      })
       removeCameraListener = viewer.camera.moveEnd.addEventListener(updateCameraReadout)
       resizeObserver = new ResizeObserver(() => {
         viewer.resize()
@@ -1022,9 +1062,10 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
       resizeObserver?.disconnect()
       creditObserver?.disconnect()
       removeCameraListener?.()
+      removeCameraChangedListener?.()
       if (viewerRef.current && !viewerRef.current.isDestroyed()) viewerRef.current.destroy()
       viewerRef.current = null
-      globeToneStageRef.current = null
+      offlineFallbackRef.current = false
       satelliteEntitiesRef.current.clear()
       beamEntitiesRef.current = []
     }
@@ -1035,12 +1076,20 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
     if (!viewer || viewer.isDestroyed()) return
     if (osmLayerRef.current) osmLayerRef.current.show = mode === 'city'
     if (naturalLayerRef.current) naturalLayerRef.current.show = mode !== 'city'
-    if (globeGridLayerRef.current) globeGridLayerRef.current.show = mode !== 'city'
-    if (globeToneStageRef.current) globeToneStageRef.current.enabled = mode !== 'city'
     if (viewer.scene.postProcessStages.bloom) viewer.scene.postProcessStages.bloom.enabled = false
+    applyEarthRenderingProfile(viewer, mode !== 'city')
+    applyEarthDetailProfile(
+      viewer,
+      naturalLayerRef.current,
+      offlineFallbackRef.current,
+      mode !== 'city',
+    )
     const hasSelection = selectedIdsRef.current.length > 0
-    satelliteEntitiesRef.current.forEach(({ track, groundTrack, orbitNodes = [], isPrimaryOrbitTrack }, id) => {
-      const showOrbit = layersVisible && (selectedIdsRef.current.includes(id) || (!hasSelection && isPrimaryOrbitTrack))
+    const visibleIds = visibleSatelliteIdsRef.current
+    satelliteEntitiesRef.current.forEach(({ marker, track, groundTrack, orbitNodes = [], isPrimaryOrbitTrack }, id) => {
+      const isReportedByStation = visibleIds.includes(id)
+      const showOrbit = isReportedByStation && layersVisible && (selectedIdsRef.current.includes(id) || (!hasSelection && isPrimaryOrbitTrack))
+      marker.show = isReportedByStation
       track.show = mode !== 'city' && showOrbit
       groundTrack.show = mode === 'city' && showOrbit
       orbitNodes.forEach((node) => { node.show = mode !== 'city' && showOrbit })
@@ -1056,8 +1105,11 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
     const viewer = viewerRef.current
     if (!viewer || viewer.isDestroyed()) return
     const hasSelection = selectedIdsRef.current.length > 0
-    satelliteEntitiesRef.current.forEach(({ track, groundTrack, orbitNodes = [], isPrimaryOrbitTrack }, id) => {
-      const showOrbit = layersVisible && (selectedIdsRef.current.includes(id) || (!hasSelection && isPrimaryOrbitTrack))
+    const visibleIds = visibleSatelliteIdsRef.current
+    satelliteEntitiesRef.current.forEach(({ marker, track, groundTrack, orbitNodes = [], isPrimaryOrbitTrack }, id) => {
+      const isReportedByStation = visibleIds.includes(id)
+      const showOrbit = isReportedByStation && layersVisible && (selectedIdsRef.current.includes(id) || (!hasSelection && isPrimaryOrbitTrack))
+      marker.show = isReportedByStation
       track.show = modeRef.current !== 'city' && showOrbit
       groundTrack.show = modeRef.current === 'city' && showOrbit
       orbitNodes.forEach((node) => { node.show = modeRef.current !== 'city' && showOrbit })
@@ -1081,9 +1133,10 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
       const selectedIndex = selectedIds.indexOf(id)
       const selected = selectedIndex >= 0
       const hasSelection = selectedIds.length > 0
+      const isReportedByStation = visibleSatelliteIds.includes(id)
       const satelliteIndex = satellites.findIndex((item) => item.id === id)
       const satellite = satellites[satelliteIndex]
-      const visual = getSatelliteVisualPosition(satellite, satelliteIndex, selected)
+      const visual = getSatelliteVisualPosition(satellite, satelliteIndex)
       const visualPosition = Cartesian3.fromDegrees(visual.longitude, visual.latitude, visual.altitude)
       entry.position = visualPosition
       marker.position = visualPosition
@@ -1105,17 +1158,18 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
       marker.billboard.width = iconWidth
       marker.billboard.height = Math.round(iconWidth * 0.64)
       marker.label.font = cesiumLabelFont(metrics.satelliteLabel)
-      marker.label.text = `${satellite.id}  ${satellite.beam}\n${visual.layer} · ${Math.round(visual.altitude / 1000)} km`
+      marker.label.text = `${satellite.id}  ${satellite.beam}`
       const orbitConfig = ORBIT_CONFIGS[satelliteIndex % ORBIT_CONFIGS.length]
       const defaultLabelOffset = SATELLITE_LABEL_OFFSETS[satelliteIndex] ?? [14, 0]
       const labelOffsetX = selected ? (orbitConfig.offset[0] >= 0 ? 20 : -20) : defaultLabelOffset[0]
       const labelOffsetY = selected ? (orbitConfig.offset[1] >= 0 ? -23 : 23) : defaultLabelOffset[1]
       marker.label.pixelOffset = new Cartesian2(labelOffsetX, labelOffsetY)
       marker.label.horizontalOrigin = labelOffsetX < 0 ? HorizontalOrigin.RIGHT : HorizontalOrigin.LEFT
-      marker.label.show = selected || !hasSelection
+      marker.show = isReportedByStation
+      marker.label.show = isReportedByStation && (selected || !hasSelection)
       marker.label.fillColor = selected ? Color.fromCssColorString('#FFFFFF') : Color.fromCssColorString('#DDE2E7')
       marker.label.backgroundColor = selected ? Color.fromCssColorString('#111720').withAlpha(0.82) : Color.fromCssColorString('#10151D').withAlpha(0.68)
-      const showOrbit = layersVisible && (selected || (!hasSelection && isPrimaryOrbitTrack))
+      const showOrbit = isReportedByStation && layersVisible && (selected || (!hasSelection && isPrimaryOrbitTrack))
       track.show = modeRef.current !== 'city' && showOrbit
       groundTrack.show = modeRef.current === 'city' && showOrbit
       orbitNodes.forEach((node) => { node.show = modeRef.current !== 'city' && showOrbit })
@@ -1155,23 +1209,6 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
         satellite.radiusKm * 1000,
         BEAM_RING_HEIGHT,
       )
-      const innerCoveragePositions = createCoverageCirclePositions(
-        longitude,
-        latitude,
-        satellite.radiusKm * 560,
-        BEAM_RING_HEIGHT + 90,
-      )
-      const coverageHalo = viewer.entities.add({
-        id: `beam-halo-${id}`,
-        position: Cartesian3.fromDegrees(longitude, latitude, BEAM_COVERAGE_HEIGHT),
-        ellipse: {
-          semiMajorAxis: satellite.radiusKm * 1160,
-          semiMinorAxis: satellite.radiusKm * 1160,
-          height: BEAM_COVERAGE_HEIGHT,
-          material: color.withAlpha(0.045),
-          outline: false,
-        },
-      })
       const coverage = viewer.entities.add({
         id: `beam-${id}`,
         position: Cartesian3.fromDegrees(longitude, latitude, BEAM_COVERAGE_HEIGHT),
@@ -1180,17 +1217,6 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           semiMinorAxis: satellite.radiusKm * 1000,
           height: BEAM_COVERAGE_HEIGHT,
           material: color.withAlpha(0.2),
-          outline: false,
-        },
-      })
-      const coverageCore = viewer.entities.add({
-        id: `beam-core-${id}`,
-        position: Cartesian3.fromDegrees(longitude, latitude, BEAM_COVERAGE_HEIGHT + 80),
-        ellipse: {
-          semiMajorAxis: satellite.radiusKm * 560,
-          semiMinorAxis: satellite.radiusKm * 560,
-          height: BEAM_COVERAGE_HEIGHT + 80,
-          material: color.withAlpha(0.1),
           outline: false,
         },
       })
@@ -1221,7 +1247,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           pixelOffset: labelPlacement.pixelOffset,
           horizontalOrigin: labelPlacement.horizontalOrigin,
           verticalOrigin: labelPlacement.verticalOrigin,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          disableDepthTestDistance: 0,
           distanceDisplayCondition: new DistanceDisplayCondition(0, 3500000),
         },
       })
@@ -1237,22 +1263,6 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           width: 2.6,
           clampToGround: false,
           material: coverageRingMaterial,
-          depthFailMaterial: coverageRingMaterial,
-        },
-      })
-      const innerRingMaterial = new PolylineGlowMaterialProperty({
-        glowPower: 0.16,
-        taperPower: 1,
-        color: color.withAlpha(0.62),
-      })
-      const coverageInnerRing = viewer.entities.add({
-        id: `beam-inner-ring-${id}`,
-        polyline: {
-          positions: innerCoveragePositions,
-          width: 1.35,
-          clampToGround: false,
-          material: innerRingMaterial,
-          depthFailMaterial: innerRingMaterial,
         },
       })
       const targetMarker = viewer.entities.add({
@@ -1263,7 +1273,7 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           color: Color.WHITE.withAlpha(0.94),
           outlineColor: color.withAlpha(0.9),
           outlineWidth: 4,
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          disableDepthTestDistance: 0,
         },
       })
       const guideMaterial = new PolylineGlowMaterialProperty({
@@ -1277,17 +1287,13 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
           positions: [entry.position, coveragePositions[rimIndex]],
           width: 0.9,
           material: guideMaterial,
-          depthFailMaterial: guideMaterial,
         },
       }))
       const coverageEntities = [
-        coverageHalo,
         coverage,
-        coverageCore,
         coverageCone,
         coverageLabel,
         coverageRing,
-        coverageInnerRing,
         targetMarker,
         ...beamGuides,
       ]
@@ -1301,7 +1307,25 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
     }
     previousSelectedIdsRef.current = selectedIds
     viewer.scene.requestRender()
-  }, [selectedIds, layersVisible, loading])
+  }, [selectedIds, visibleSatelliteIds, layersVisible, loading])
+
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer || viewer.isDestroyed()) return
+    const stationEntity = viewer.entities.getById('monitoring-station')
+    if (!monitoringStation) {
+      if (stationEntity) stationEntity.show = false
+      viewer.scene.requestRender()
+      return
+    }
+    const stationPosition = Cartesian3.fromDegrees(monitoringStation.longitude, monitoringStation.latitude, 80)
+    if (stationEntity) {
+      stationEntity.show = true
+      stationEntity.position = stationPosition
+      stationEntity.label.text = `${monitoringStation.id}  ${monitoringStation.shortName}`
+    }
+    viewer.scene.requestRender()
+  }, [monitoringStation, loading])
 
   useEffect(() => {
     const viewer = viewerRef.current
@@ -1357,17 +1381,14 @@ function CesiumGlobe({ selectedIds, selectedCell, layersVisible, resetSignal, mo
   )
 }
 
-function MapPanel({ selectedIds, selectedCell, onClear, onBlankToggle }) {
+function MapPanel({ selectedIds, selectedCell, visibleSatelliteIds, monitoringStation, onBlankToggle }) {
   const [layersVisible, setLayersVisible] = useState(true)
   const [resetSignal, setResetSignal] = useState(0)
   const [mapMode, setMapMode] = useState('global')
-  const [camera, setCamera] = useState({ height: 20_000_000, latitude: 30, longitude: 105 })
   const cesiumApiRef = useRef(null)
   const mapStageRef = useRef(null)
   const focusedSatellite = satellites.find((satellite) => satellite.id === selectedIds.at(-1))
   const focusedSatelliteIndex = focusedSatellite ? selectedIds.indexOf(focusedSatellite.id) : -1
-  const focusedOrbitIndex = focusedSatellite ? satellites.findIndex((satellite) => satellite.id === focusedSatellite.id) : -1
-  const focusedOrbit = focusedSatellite ? getOrbitDefinition(focusedSatellite, focusedOrbitIndex) : null
   const focusedPassStart = focusedSatellite ? -15 + focusedSatellite.start * 0.3 : 0
   const focusedPassEnd = focusedSatellite ? focusedPassStart + focusedSatellite.width * 0.3 : 0
   const focusedPassState = focusedSatellite
@@ -1399,16 +1420,15 @@ function MapPanel({ selectedIds, selectedCell, onClear, onBlankToggle }) {
         <CesiumGlobe
           selectedIds={selectedIds}
           selectedCell={selectedCell}
+          visibleSatelliteIds={visibleSatelliteIds}
+          monitoringStation={monitoringStation}
           layersVisible={layersVisible}
           resetSignal={resetSignal}
           mode={mapMode}
           onReady={(api) => { cesiumApiRef.current = api }}
-          onCameraChange={setCamera}
           onBlankClick={onBlankToggle}
         />
         <div className="map-grid-overlay" aria-hidden="true" />
-        <div className="map-coordinate north">{Math.abs(camera.latitude).toFixed(4)}° {camera.latitude >= 0 ? 'N' : 'S'}</div>
-        <div className="map-coordinate east">{Math.abs(camera.longitude).toFixed(4)}° {camera.longitude >= 0 ? 'E' : 'W'}</div>
         {focusedSatellite ? (
           <aside
             className="satellite-detail-popover"
@@ -1419,10 +1439,6 @@ function MapPanel({ selectedIds, selectedCell, onClear, onBlankToggle }) {
             <div className="satellite-detail-head">
               <div><small>已选卫星</small><strong>{focusedSatellite.id}</strong></div>
               <span className="satellite-detail-beam">{focusedSatellite.beam}</span>
-            </div>
-            <div className="satellite-orbit-meta">
-              <span>{focusedOrbit.layer}</span>
-              <strong>轨道高度 {Math.round(focusedOrbit.altitude / 1000)} km</strong>
             </div>
             <div className="satellite-detail-metrics">
               <span><small>距离</small><strong>{focusedSatellite.distance}<em> km</em></strong></span>
@@ -1449,10 +1465,6 @@ function MapPanel({ selectedIds, selectedCell, onClear, onBlankToggle }) {
           <IconButton label="显示轨迹与波束图层" icon={Layers3} active={layersVisible} onClick={() => setLayersVisible((value) => !value)} />
           <IconButton label="全屏地图" icon={Maximize2} onClick={toggleFullscreen} />
         </div>
-        <div className="selection-strip">
-          <div><small>当前选择</small><strong>{selectedIds.length + (selectedCell ? 1 : 0)} 个联动对象</strong></div>
-          {(selectedIds.length || selectedCell) ? <button onClick={onClear}>清除选择</button> : <span>点击左侧卫星或小区开始联动</span>}
-        </div>
       </div>
     </Panel>
   )
@@ -1462,6 +1474,9 @@ const SPECTRUM_MIN = 10.7
 const SPECTRUM_MAX = 12.7
 const SPECTRUM_BANDWIDTH = 0.25
 const SPECTRUM_POINTS = 720
+const SPECTRUM_SIGNAL_COLOR = '#FFD60A'
+const WATERFALL_DETECTION_THRESHOLD = 34
+const WATERFALL_MIN_SIGNAL_RUN_POINTS = 8
 const BUSINESS_BANDS = [
   { id: 'DL-01', start: 10.92, end: 10.98, center: 10.95, level: 48 },
   { id: 'DL-02', start: 11.10, end: 11.18, center: 11.14, level: 66 },
@@ -1516,11 +1531,11 @@ function SpectrumChart({ paused, frame, updateWindow, onWindowChange, resetSigna
     chart.setOption({
       animation: false,
       backgroundColor: 'transparent',
-      grid: { left: 48, right: 14, top: 10, bottom: 29 },
+      grid: { left: 48, right: 14, top: 30, bottom: 29 },
       tooltip: {
         trigger: 'axis',
         backgroundColor: 'rgba(4,14,39,.96)',
-        borderColor: 'rgba(50,156,255,.72)',
+        borderColor: 'rgba(255,214,10,.72)',
         textStyle: { color: '#EAF6FF', fontSize: 12, fontFamily: 'Consolas, monospace' },
         valueFormatter: (value) => `${Number(value).toFixed(2)} dB`,
       },
@@ -1541,18 +1556,18 @@ function SpectrumChart({ paused, frame, updateWindow, onWindowChange, resetSigna
       dataZoom: [{ type: 'inside', xAxisIndex: 0, start: 0, end: 100, zoomOnMouseWheel: true, moveOnMouseMove: true }],
       series: [{
         type: 'line', showSymbol: false, smooth: false, sampling: 'lttb', data: spectrumDataRef.current,
-        lineStyle: { width: 1.1, color: '#2DA8FF', shadowBlur: 4, shadowColor: 'rgba(45,168,255,.28)' },
+        lineStyle: { width: 1.35, color: SPECTRUM_SIGNAL_COLOR, shadowBlur: 5, shadowColor: 'rgba(255,214,10,.42)' },
         markArea: {
           silent: true,
           itemStyle: { color: 'rgba(28,105,224,.13)', borderColor: 'rgba(79,174,255,.56)', borderWidth: 1 },
-          label: { color: '#B9DEFF', fontSize: 10, fontFamily: 'Consolas, monospace', formatter: '250 MHz 局部刷新' },
+          label: { show: false },
           data: [[{ xAxis: initialWindow.start }, { xAxis: initialWindow.end }]],
         },
       }, {
         type: 'line', data: [], silent: true,
         markArea: {
           silent: true,
-            label: { show: true, position: 'insideTop', color: '#F1F7FF', fontSize: 10, fontFamily: 'Arial, Microsoft YaHei, sans-serif' },
+          label: { show: true, position: 'top', distance: 7, color: '#F1F7FF', fontSize: 11, fontFamily: 'Arial, Microsoft YaHei, sans-serif' },
           data: BUSINESS_BANDS.map((band) => ([
             { name: band.id, xAxis: band.start, itemStyle: { color: 'rgba(235,245,255,.11)', borderColor: 'rgba(240,248,255,.28)', borderWidth: 1 } },
             { xAxis: band.end },
@@ -1580,7 +1595,7 @@ function SpectrumChart({ paused, frame, updateWindow, onWindowChange, resetSigna
       series: [{
         data: spectrumDataRef.current,
         markArea: {
-          label: { formatter: `250 MHz · FRAME ${currentWindow.slot + 1}/${currentWindow.slots}` },
+          label: { show: false },
           data: [[{ xAxis: currentWindow.start }, { xAxis: currentWindow.end }]],
         },
       }],
@@ -1596,17 +1611,14 @@ function SpectrumChart({ paused, frame, updateWindow, onWindowChange, resetSigna
 }
 
 const WATERFALL_COLOR_STOPS = [
-  [0, [1, 6, 26]],
-  [0.18, [2, 18, 68]],
-  [0.38, [3, 48, 140]],
-  [0.58, [8, 91, 221]],
-  [0.74, [40, 142, 255]],
-  [0.88, [135, 204, 255]],
-  [1, [236, 248, 255]],
+  [0, [255, 247, 125]],
+  [0.5, [255, 186, 0]],
+  [1, [239, 155, 15]],
 ]
 
-function waterfallRgb(power) {
-  const normalized = Math.max(0, Math.min(1, power / 75))
+function waterfallRgba(power) {
+  if (power < WATERFALL_DETECTION_THRESHOLD) return [0, 0, 0, 0]
+  const normalized = Math.max(0, Math.min(1, (power - WATERFALL_DETECTION_THRESHOLD) / (75 - WATERFALL_DETECTION_THRESHOLD)))
   let lower = WATERFALL_COLOR_STOPS[0]
   let upper = WATERFALL_COLOR_STOPS[WATERFALL_COLOR_STOPS.length - 1]
   for (let index = 1; index < WATERFALL_COLOR_STOPS.length; index += 1) {
@@ -1617,7 +1629,22 @@ function waterfallRgb(power) {
     }
   }
   const ratio = (normalized - lower[0]) / Math.max(upper[0] - lower[0], 0.0001)
-  return lower[1].map((value, index) => Math.round(value + (upper[1][index] - value) * ratio))
+  const rgb = lower[1].map((value, index) => Math.round(value + (upper[1][index] - value) * ratio))
+  return [...rgb, 250]
+}
+
+function getWaterfallSignalMask(values) {
+  const mask = new Uint8Array(values.length)
+  let runStart = -1
+  for (let index = 0; index <= values.length; index += 1) {
+    const aboveThreshold = index < values.length && values[index] >= WATERFALL_DETECTION_THRESHOLD
+    if (aboveThreshold && runStart < 0) runStart = index
+    if (!aboveThreshold && runStart >= 0) {
+      if (index - runStart >= WATERFALL_MIN_SIGNAL_RUN_POINTS) mask.fill(1, runStart, index)
+      runStart = -1
+    }
+  }
+  return mask
 }
 
 function WaterfallCanvas({ paused, frame, updateWindow }) {
@@ -1626,26 +1653,28 @@ function WaterfallCanvas({ paused, frame, updateWindow }) {
 
   const paintRow = (ctx, canvas, y, values) => {
     const image = ctx.createImageData(canvas.width, 1)
+    const signalMask = getWaterfallSignalMask(values)
     for (let x = 0; x < canvas.width; x += 1) {
       const index = Math.min(SPECTRUM_POINTS, Math.floor((x / Math.max(canvas.width - 1, 1)) * SPECTRUM_POINTS))
-      const [red, green, blue] = waterfallRgb(values[index])
+      const [red, green, blue, alpha] = signalMask[index]
+        ? waterfallRgba(values[index])
+        : [0, 0, 0, 0]
       const offset = x * 4
       image.data[offset] = red
       image.data[offset + 1] = green
       image.data[offset + 2] = blue
-      image.data[offset + 3] = 255
+      image.data[offset + 3] = alpha
     }
     ctx.putImageData(image, 0, y)
   }
 
   useEffect(() => {
     const canvas = ref.current
-    const ctx = canvas.getContext('2d', { alpha: false })
+    const ctx = canvas.getContext('2d')
     const resize = () => {
       canvas.width = Math.max(1, Math.floor(canvas.clientWidth))
       canvas.height = Math.max(1, Math.floor(canvas.clientHeight))
-      ctx.fillStyle = '#01071B'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
       const values = rowRef.current
       for (let y = canvas.height - 1; y >= 0; y -= 1) {
         const seedFrame = frame - y
@@ -1665,9 +1694,10 @@ function WaterfallCanvas({ paused, frame, updateWindow }) {
   useEffect(() => {
     if (paused) return
     const canvas = ref.current
-    const ctx = canvas.getContext('2d', { alpha: false })
+    const ctx = canvas.getContext('2d')
     if (!canvas.width || !canvas.height) return
-    ctx.drawImage(canvas, 0, 0, canvas.width, canvas.height - 1, 0, 1, canvas.width, canvas.height - 1)
+    const history = ctx.getImageData(0, 0, canvas.width, Math.max(1, canvas.height - 1))
+    ctx.putImageData(history, 0, 1)
     const values = rowRef.current
     for (let index = 0; index <= SPECTRUM_POINTS; index += 1) {
       const freq = SPECTRUM_MIN + (index / SPECTRUM_POINTS) * (SPECTRUM_MAX - SPECTRUM_MIN)
@@ -1678,7 +1708,7 @@ function WaterfallCanvas({ paused, frame, updateWindow }) {
     paintRow(ctx, canvas, 0, values)
   }, [frame, paused, updateWindow.start, updateWindow.end])
 
-  return <canvas ref={ref} className="waterfall-canvas" aria-label="10.7 到 12.7 GHz 历史频谱瀑布图，每帧新增一行" />
+  return <canvas ref={ref} className="waterfall-canvas" aria-label={`10.7 到 12.7 GHz 历史频谱瀑布图；低于 ${WATERFALL_DETECTION_THRESHOLD} dB 或窄于 ${WATERFALL_MIN_SIGNAL_RUN_POINTS} 个采样点的零散结果透明，有效信号按浅黄到深橙黄连续显示`} />
 }
 
 function SpectrumPanel({ realtime }) {
@@ -1687,9 +1717,9 @@ function SpectrumPanel({ realtime }) {
   const [zoomResetSignal, setZoomResetSignal] = useState(0)
   return (
     <Panel
+      id="downlink-spectrum-panel"
       className="spectrum-panel"
       title="下行实时频谱"
-      titleMeta="10.700–12.700 GHz / RBW 100 kHz"
       icon={Signal}
       action={
         <div className="spectrum-actions">
@@ -1701,59 +1731,66 @@ function SpectrumPanel({ realtime }) {
     >
       <div className="spectrum-layout">
         <div className="spectrum-trace">
-          <div className="chart-readouts chart-readouts-top"><span>REF <strong>75 dB</strong></span><span>PEAK <strong>68.4</strong></span><span>NOISE <strong>18.6</strong></span><span>OCC <strong>27.5%</strong></span><span>CH <strong>{BUSINESS_BANDS.length}</strong></span><span>UPDATE <strong>{updateWindow.start.toFixed(3)}–{updateWindow.end.toFixed(3)} GHz</strong></span></div>
           <SpectrumChart paused={paused} frame={realtime.frames} updateWindow={updateWindow} onWindowChange={setUpdateWindow} resetSignal={zoomResetSignal} />
           <div className="chart-readouts chart-readouts-bottom"><span>Center <strong>11.700 GHz</strong></span><span>Span <strong>2.000 GHz</strong></span><span>RBW <strong>100 kHz</strong></span><span>VBW <strong>100 kHz</strong></span><span>SWT <strong>67.5 ms</strong></span></div>
-          <div className="chart-zoom-hint">滚轮缩放 · 拖拽平移</div>
         </div>
         <div className="waterfall-wrap">
-            <div className="waterfall-title"><span><b>频谱检测</b><em>10.700–12.700 GHz</em></span><strong>{paused ? '已暂停' : '实时 · 每帧新增 1 行'}</strong></div>
+          <div className="waterfall-title"><span><b>频谱检测</b><em>10.700–12.700 GHz</em></span>{paused ? <strong>已暂停</strong> : null}</div>
           <span className="waterfall-time-label is-latest">最新</span>
           <span className="waterfall-time-label is-earliest">早期</span>
           <WaterfallCanvas paused={paused} frame={realtime.frames} updateWindow={updateWindow} />
-          <div className="heat-scale" aria-label="信号强度色标"><span>0 dB</span><i /><span>75 dB</span></div>
+          <div className="heat-scale" aria-label="信号强度色标"><span>阈值 {WATERFALL_DETECTION_THRESHOLD} dB</span><i /><span>75 dB</span></div>
         </div>
       </div>
     </Panel>
   )
 }
 
-function SelectedObjects({ selectedIds }) {
+function MonitoringStationSelector({ stations, selectedStationId, reportCounts, onSelect }) {
   return (
     <Panel
-      className="selected-panel"
-      title="卫星联动对象"
-      icon={Focus}
-      action={<span className="count-badge">{selectedIds.length || 0}</span>}
+      className="selected-panel station-panel"
+      title="监测站点选择"
+      icon={TowerControl}
+      action={<span className="live-label"><StatusDot tone="cyan" pulse />{stations.length} 个站点</span>}
     >
-      {!selectedIds.length ? (
-        <div className="empty-selection"><ScanLine size={30} strokeWidth={1.2} /><strong>等待选择卫星</strong><span>可从左侧列表多选，地图波束将同步高亮</span></div>
-      ) : (
-        <div className="selected-list">
-          {selectedIds.map((id, index) => {
-            const sat = satellites.find((item) => item.id === id)
-            return (
-              <article key={id} className="selected-card" style={{ '--beam-color': beamColors[index % beamColors.length] }}>
-                <div className="selected-card-top"><strong>{id}</strong><span>{sat.beam}</span></div>
-                <div className="selected-metrics"><span><small>斜距</small>{sat.distance} km</span><span><small>仰角</small>{(42.8 - index * 3.7).toFixed(1)}°</span><span><small>SNR</small>{(19.2 - index * 1.4).toFixed(1)} dB</span></div>
-                <div className="selected-beam-meta"><span>{sat.center}</span><strong>R {sat.radiusKm} km</strong></div>
-                <div className="mini-signal"><i style={{ width: `${82 - index * 11}%` }} /></div>
-              </article>
-            )
-          })}
-        </div>
-      )}
-      <div className="receiver-status">
-        <div><Radio size={16} /><span className="receiver-name"><small>接收机</small><strong>RX-SH-01</strong></span></div>
-        <div className="receiver-metrics"><span><small>中心频率</small><strong>11.575 GHz</strong></span><span><small>采样率</small><strong>250 MS/s</strong></span></div>
-      </div>
+      <fieldset className="station-list">
+        <legend className="sr-only">选择监测站点</legend>
+        {stations.map((station) => {
+          const selected = station.id === selectedStationId
+          const counts = reportCounts[station.id]
+          return (
+            <label key={station.id} className={`station-card ${selected ? 'is-selected' : ''}`}>
+              <input
+                className="station-radio-input"
+                type="checkbox"
+                value={station.id}
+                checked={selected}
+                aria-label={`${selected ? '取消选择' : '选择'}${station.name}`}
+                onChange={() => onSelect(selected ? null : station.id)}
+              />
+              <span className="station-radio-mark" aria-hidden="true"><i /></span>
+              <span className="station-card-content">
+                <span className="station-card-head"><strong>{station.name}</strong><em><StatusDot tone="cyan" pulse={selected} />{station.status}</em></span>
+                <span className="station-card-meta"><b>{station.id}</b><span>{station.receiver}</span></span>
+                <small>{station.location}</small>
+                <span className="station-report-counts" aria-label={`${counts.satellites} 颗卫星，${counts.cells} 个小区，${counts.terminals} 个终端`}>
+                  <span><strong>{counts.satellites}</strong> 卫星</span>
+                  <span><strong>{counts.cells}</strong> 小区</span>
+                  <span><strong>{counts.terminals}</strong> 终端</span>
+                </span>
+              </span>
+            </label>
+          )
+        })}
+      </fieldset>
     </Panel>
   )
 }
 
-function TerminalsPanel({ onLocate }) {
+function TerminalsPanel({ results, onLocate }) {
   const [query, setQuery] = useState('')
-  const retainedTerminals = terminals
+  const retainedTerminals = results
     .filter((terminal) => terminal.ageMinutes <= 24 * 60)
     .map((terminal) => ({ ...terminal, isActive: terminal.ageMinutes <= 10 }))
     .sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.ageMinutes - b.ageMinutes)
@@ -1792,51 +1829,102 @@ function TerminalsPanel({ onLocate }) {
 function DownlinkDashboard({ realtime, onLocate }) {
   const [selectedIds, setSelectedIds] = useState([])
   const [selectedCellId, setSelectedCellId] = useState(null)
+  const [selectedStationId, setSelectedStationId] = useState(null)
   const [panelsVisible, setPanelsVisible] = useState(true)
+  const [spectrumExpanded, setSpectrumExpanded] = useState(true)
   const toggleSatellite = (id) => {
     setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
   }
-  const selectedCell = cells.find((cell) => cell.id === selectedCellId)
+  const selectedStation = useMemo(
+    () => monitoringStations.find((station) => station.id === selectedStationId) ?? null,
+    [selectedStationId],
+  )
+  const stationSatellites = useMemo(
+    () => selectedStationId ? satellites.filter((satellite) => satellite.stationIds.includes(selectedStationId)) : satellites,
+    [selectedStationId],
+  )
+  const stationSatelliteIds = useMemo(
+    () => stationSatellites.map((satellite) => satellite.id),
+    [stationSatellites],
+  )
+  const stationCells = useMemo(
+    () => selectedStationId ? cells.filter((cell) => cell.stationId === selectedStationId) : cells,
+    [selectedStationId],
+  )
+  const stationTerminals = useMemo(
+    () => selectedStationId ? terminals.filter((terminal) => terminal.stationIds.includes(selectedStationId)) : terminals,
+    [selectedStationId],
+  )
+  const stationReportCounts = useMemo(() => Object.fromEntries(monitoringStations.map((station) => [
+    station.id,
+    {
+      satellites: satellites.filter((satellite) => satellite.stationIds.includes(station.id)).length,
+      cells: cells.filter((cell) => cell.stationId === station.id).length,
+      terminals: terminals.filter((terminal) => terminal.stationIds.includes(station.id)).length,
+    },
+  ])), [])
+  const selectedCell = stationCells.find((cell) => cell.id === selectedCellId)
+  const selectStation = (stationId) => {
+    setSelectedStationId(stationId)
+    setSelectedIds([])
+    setSelectedCellId(null)
+  }
   return (
-    <div className={`downlink-grid dashboard-page ${panelsVisible ? 'are-panels-visible' : 'are-panels-hidden'}`}>
+    <div className={`downlink-grid dashboard-page ${panelsVisible ? 'are-panels-visible' : 'are-panels-hidden'} ${spectrumExpanded ? 'is-spectrum-expanded' : 'is-spectrum-collapsed'}`}>
       <div className="dashboard-column dashboard-column-left" aria-hidden={!panelsVisible}>
-        <Panel
-          className="satellites-panel"
-          title="近邻星链卫星"
-          icon={Satellite}
-        action={<span className="live-label"><StatusDot tone="cyan" pulse />8 颗跟踪中</span>}
-        >
-          <div className="timeline-labels"><span>卫星</span><span>-15分钟</span><strong>当前</strong><span>+15分钟</span></div>
-          <div className="satellite-list">
-            {satellites.map((satellite) => {
-              const colorIndex = Math.max(0, selectedIds.indexOf(satellite.id))
-              return <SatelliteRow key={satellite.id} satellite={satellite} selected={selectedIds.includes(satellite.id)} color={beamColors[colorIndex % beamColors.length]} onToggle={() => toggleSatellite(satellite.id)} />
-            })}
-          </div>
-        </Panel>
-
-      <Panel className="cells-panel" title="解析小区" icon={Box} action={<span className="live-label"><StatusDot tone="cyan" pulse />4 个小区</span>}>
-          <div className="cell-list">
-            {cells.map((cell) => <CellRow key={cell.id} cell={cell} selected={selectedCellId === cell.id} onSelect={() => setSelectedCellId((current) => current === cell.id ? null : cell.id)} />)}
-          </div>
-        </Panel>
+        <MonitoringStationSelector stations={monitoringStations} selectedStationId={selectedStationId} reportCounts={stationReportCounts} onSelect={selectStation} />
+        <TerminalsPanel key={selectedStationId ?? 'all-stations'} results={stationTerminals} onLocate={onLocate} />
       </div>
 
       <div className="dashboard-column dashboard-column-center">
         <MapPanel
           selectedIds={selectedIds}
           selectedCell={selectedCell}
-          onClear={() => { setSelectedIds([]); setSelectedCellId(null) }}
+          visibleSatelliteIds={stationSatelliteIds}
+          monitoringStation={selectedStation}
           onBlankToggle={() => setPanelsVisible((visible) => !visible)}
         />
+        <button
+          type="button"
+          className="spectrum-drawer-toggle"
+          aria-controls="downlink-spectrum-panel"
+          aria-expanded={spectrumExpanded}
+          aria-label={spectrumExpanded ? '收起下行实时频谱' : '展开下行实时频谱'}
+          title={spectrumExpanded ? '收起下行实时频谱' : '展开下行实时频谱'}
+          onClick={() => setSpectrumExpanded((expanded) => !expanded)}
+        >
+          {spectrumExpanded
+            ? <ChevronDown size={20} strokeWidth={2} aria-hidden="true" />
+            : <ChevronUp size={20} strokeWidth={2} aria-hidden="true" />}
+        </button>
         <SpectrumPanel realtime={realtime} />
       </div>
 
       <div className="dashboard-column dashboard-column-right" aria-hidden={!panelsVisible}>
-        <SelectedObjects selectedIds={selectedIds} />
-        <TerminalsPanel onLocate={onLocate} />
+        <Panel
+          className="satellites-panel"
+          title="近邻星链卫星"
+          icon={Satellite}
+          action={<span className="live-label"><StatusDot tone="cyan" pulse />{stationSatellites.length} 颗跟踪中</span>}
+        >
+          <div className="timeline-labels"><span>卫星</span><span>-15分钟</span><strong>当前</strong><span>+15分钟</span></div>
+          <div className="satellite-list">
+            {stationSatellites.map((satellite) => {
+              const colorIndex = Math.max(0, selectedIds.indexOf(satellite.id))
+              return <SatelliteRow key={satellite.id} satellite={satellite} selected={selectedIds.includes(satellite.id)} color={beamColors[colorIndex % beamColors.length]} onToggle={() => toggleSatellite(satellite.id)} />
+            })}
+          </div>
+        </Panel>
+
+        <Panel className="cells-panel" title="解析小区" icon={Box} action={<span className="live-label"><StatusDot tone="cyan" pulse />{stationCells.length} 个小区</span>}>
+          <div className="cell-list">
+            {stationCells.map((cell) => <CellRow key={cell.id} cell={cell} selected={selectedCellId === cell.id} onSelect={() => setSelectedCellId((current) => current === cell.id ? null : cell.id)} />)}
+          </div>
+        </Panel>
       </div>
       <span className="sr-only" aria-live="polite">{panelsVisible ? '卡片栏已显示，点击地球空白区域可隐藏' : '卡片栏已隐藏，点击地球空白区域可显示'}</span>
+      <span className="sr-only" aria-live="polite">下行实时频谱已{spectrumExpanded ? '展开' : '收起'}</span>
+      <span className="sr-only" aria-live="polite">{selectedStation ? `已选择${selectedStation.name}` : '未选择监测站点，当前展示全部站点数据'}，当前展示 {stationSatellites.length} 颗卫星、{stationCells.length} 个小区和 {stationTerminals.length} 个终端</span>
     </div>
   )
 }
@@ -1988,7 +2076,7 @@ function AppHeader({ current, onAlert }) {
   return (
     <header className="app-header">
       <div className="brand-lockup"><BrandMark /><div><h1>星链监测预警系统</h1></div></div>
-      <div className="header-context"><span className="context-index">0{NAV_ITEMS.findIndex((item) => item.id === current) + 1}</span><div><small>当前任务域</small><strong>{currentItem.label}</strong></div></div>
+      <div className="header-context"><span className="context-index">0{NAV_ITEMS.findIndex((item) => item.id === current) + 1}</span><strong>{currentItem.label}</strong></div>
       <Clock />
       <IconButton label="告警中心" icon={Bell} className="alert-button" onClick={onAlert} />
     </header>
@@ -2026,10 +2114,6 @@ function App() {
       <AppHeader current={current} onAlert={() => setToast('当前共有 2 条未确认异常告警')} />
       <NavRail current={current} onChange={navigate} expanded={navExpanded} onToggle={() => setNavExpanded((value) => !value)} />
       <main id="main-content" className="main-content" tabIndex="-1">
-        <div className="page-topline">
-          <div className="breadcrumb"><span>控制中心</span><ChevronRight size={13} /><strong>{NAV_ITEMS.find((item) => item.id === current)?.label}</strong></div>
-          <div className="topline-actions"><span>GPS <strong>三维定位</strong></span><span>北京时间</span><LiquidButton icon={Expand}>工作区</LiquidButton></div>
-        </div>
         {current === 'downlink' ? <DownlinkDashboard realtime={realtime} onLocate={locateTerminal} /> : null}
         {current === 'uplink' ? <UplinkDashboard terminal={targetTerminal} /> : null}
         {current === 'situation' ? <SituationDashboard /> : null}
