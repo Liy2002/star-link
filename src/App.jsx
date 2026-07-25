@@ -1788,7 +1788,7 @@ function MonitoringStationSelector({ stations, selectedStationId, reportCounts, 
   )
 }
 
-function TerminalsPanel({ results, onLocate }) {
+function TerminalsPanel({ results }) {
   const [query, setQuery] = useState('')
   const retainedTerminals = results
     .filter((terminal) => terminal.ageMinutes <= 24 * 60)
@@ -1811,13 +1811,12 @@ function TerminalsPanel({ results, onLocate }) {
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索终端 ID" />
       </label>
       <div className="terminal-table" role="table" aria-label="终端检测结果">
-        <div className="terminal-table-head" role="row"><span>ID</span><span>上下行</span><span>出现时间</span><span /></div>
+        <div className="terminal-table-head" role="row"><span>ID</span><span>上下行</span><span>出现时间</span></div>
         {filtered.map((terminal) => (
           <div className={`terminal-row ${terminal.isActive ? 'is-active' : 'is-history'}`} role="row" key={terminal.id}>
-            <span className="terminal-identity"><strong><StatusDot tone={terminal.isActive ? 'cyan' : 'slate'} pulse={terminal.isActive} />{terminal.id}</strong><small>{terminal.satellite} · {terminal.snr} dB</small></span>
+            <span className="terminal-identity"><strong><StatusDot tone={terminal.isActive ? 'cyan' : 'slate'} pulse={terminal.isActive} />{terminal.id}</strong><small>{terminal.satellite}</small></span>
             <span className="terminal-link"><strong>{terminal.down}</strong><small>{terminal.up}</small></span>
-            <span className="terminal-time"><strong>{terminal.time}</strong><small>{formatAge(terminal.ageMinutes)} · {terminal.isActive ? '活跃' : '历史'}</small></span>
-            <button aria-label={`定位分析 ${terminal.id}`} title="定位分析" onClick={() => onLocate(terminal)}><LocateFixed size={15} /></button>
+            <span className="terminal-time"><strong>{terminal.time}</strong><small>{formatAge(terminal.ageMinutes)}</small></span>
           </div>
         ))}
         {!filtered.length ? <div className="terminal-empty">未发现匹配的 24 小时留存终端</div> : null}
@@ -1873,7 +1872,7 @@ function DownlinkDashboard({ realtime, onLocate }) {
     <div className={`downlink-grid dashboard-page ${panelsVisible ? 'are-panels-visible' : 'are-panels-hidden'} ${spectrumExpanded ? 'is-spectrum-expanded' : 'is-spectrum-collapsed'}`}>
       <div className="dashboard-column dashboard-column-left" aria-hidden={!panelsVisible}>
         <MonitoringStationSelector stations={monitoringStations} selectedStationId={selectedStationId} reportCounts={stationReportCounts} onSelect={selectStation} />
-        <TerminalsPanel key={selectedStationId ?? 'all-stations'} results={stationTerminals} onLocate={onLocate} />
+        <TerminalsPanel key={selectedStationId ?? 'all-stations'} results={stationTerminals} />
       </div>
 
       <div className="dashboard-column dashboard-column-center">
@@ -2009,62 +2008,726 @@ function UplinkDashboard({ terminal }) {
   )
 }
 
+const activeSituationCellIds = [
+  'CELL-3107', 'CELL-1842', 'CELL-5096', 'CELL-2714', 'CELL-6639',
+  'CELL-6203', 'CELL-4478', 'CELL-8061', 'CELL-1935', 'CELL-7324',
+  'CELL-5680', 'CELL-4219', 'CELL-9056', 'CELL-3382', 'CELL-7160',
+  'CELL-2048', 'CELL-5921', 'CELL-8473', 'CELL-1296',
+]
+
+const situationTerminals = [
+  ...terminals,
+  { id: 'UT-7E2C91', satellite: 'SL-4821', down: 'DL-091', up: 'UL-174', time: '09:27:44', active: false, snr: 12.6 },
+  { id: 'UT-2A8D5F', satellite: 'SL-5502', down: 'DL-157', up: 'UL-288', time: '07:16:20', active: false, snr: 9.8 },
+  { id: 'UT-C34B82', satellite: 'SL-1744', down: 'DL-122', up: 'UL-051', time: '03:42:11', active: false, snr: 11.3 },
+  { id: 'UT-5D19E4', satellite: 'SL-8055', down: 'DL-068', up: 'UL-242', time: '01:08:36', active: false, snr: 7.5 },
+  { id: 'UT-A8073C', satellite: 'SL-3906', down: 'DL-214', up: 'UL-096', time: '昨天 23:35', active: false, snr: 8.9 },
+  { id: 'UT-31F6B9', satellite: 'SL-2289', down: 'DL-146', up: 'UL-312', time: '昨天 20:12', active: false, snr: 6.4 },
+  ...Array.from({ length: 274 }, (_, index) => {
+    const minuteOfDay = 20 * 60 + 11 - index
+    const hour = Math.floor(minuteOfDay / 60)
+    const minute = minuteOfDay % 60
+    return {
+      id: `UT-X${(0x1000 + index).toString(16).toUpperCase()}`,
+      satellite: satellites[index % satellites.length].id,
+      down: `DL-${String(20 + (index * 17) % 290).padStart(3, '0')}`,
+      up: `UL-${String(30 + (index * 13) % 280).padStart(3, '0')}`,
+      time: `昨天 ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+      active: false,
+      snr: 5.2 + (index % 84) / 10,
+    }
+  }),
+].map((terminal, index) => ({
+  ...terminal,
+  cellId: activeSituationCellIds[index % activeSituationCellIds.length],
+}))
+
+const situationCells = [
+  { id: 'CELL-3107', count: 39, lastSeen: '14:56:42', district: '浦东新区', longitude: 121.612, latitude: 31.223, coverageRadius: 3200 },
+  { id: 'CELL-1842', count: 31, lastSeen: '14:54:19', district: '黄浦区', longitude: 121.484, latitude: 31.231, coverageRadius: 1400 },
+  { id: 'CELL-5096', count: 27, lastSeen: '14:49:07', district: '静安区', longitude: 121.448, latitude: 31.229, coverageRadius: 1600 },
+  { id: 'CELL-2714', count: 22, lastSeen: '14:41:35', district: '徐汇区', longitude: 121.437, latitude: 31.188, coverageRadius: 2000 },
+  { id: 'CELL-6639', count: 18, lastSeen: '14:37:52', district: '虹口区', longitude: 121.505, latitude: 31.272, coverageRadius: 1700 },
+  { id: 'CELL-6203', count: 16, lastSeen: '14:32:26', district: '崇明区', longitude: 121.545, latitude: 31.623, coverageRadius: 4800 },
+  { id: 'CELL-4478', count: 14, lastSeen: '14:28:11', district: '宝山区', longitude: 121.489, latitude: 31.405, coverageRadius: 3200 },
+  { id: 'CELL-8061', count: 12, lastSeen: '14:19:38', district: '杨浦区', longitude: 121.526, latitude: 31.259, coverageRadius: 1900 },
+  { id: 'CELL-1935', count: 11, lastSeen: '14:08:52', district: '长宁区', longitude: 121.383, latitude: 31.218, coverageRadius: 1900 },
+  { id: 'CELL-7324', count: 9, lastSeen: '13:56:05', district: '临港新片区', longitude: 121.913, latitude: 30.899, coverageRadius: 4600 },
+  { id: 'CELL-5680', count: 8, lastSeen: '13:43:47', district: '奉贤区', longitude: 121.474, latitude: 30.918, coverageRadius: 3600 },
+  { id: 'CELL-4219', count: 7, lastSeen: '13:28:23', district: '闵行区', longitude: 121.382, latitude: 31.112, coverageRadius: 2800 },
+  { id: 'CELL-9056', count: 6, lastSeen: '12:42:16', district: '松江区', longitude: 121.228, latitude: 31.032, coverageRadius: 3400 },
+  { id: 'CELL-3382', count: 5, lastSeen: '12:17:54', district: '青浦区', longitude: 121.124, latitude: 31.150, coverageRadius: 3800 },
+  { id: 'CELL-7160', count: 4, lastSeen: '11:48:33', district: '嘉定区', longitude: 121.265, latitude: 31.375, coverageRadius: 3400 },
+  { id: 'CELL-2048', count: 3, lastSeen: '10:25:09', district: '普陀区', longitude: 121.396, latitude: 31.249, coverageRadius: 1800 },
+  { id: 'CELL-5921', count: 2, lastSeen: '09:14:22', district: '金山区', longitude: 121.342, latitude: 30.742, coverageRadius: 4200 },
+  { id: 'CELL-8473', count: 1, lastSeen: '07:38:41', district: '浦东新区', longitude: 121.738, latitude: 31.185, coverageRadius: 3400 },
+  { id: 'CELL-1296', count: 1, lastSeen: '03:06:18', district: '闵行区', longitude: 121.428, latitude: 31.061, coverageRadius: 2600 },
+  { id: 'CELL-4520', count: 0, lastSeen: '—', district: '嘉定区', longitude: 121.212, latitude: 31.421, coverageRadius: 3400 },
+  { id: 'CELL-7814', count: 0, lastSeen: '—', district: '青浦区', longitude: 121.062, latitude: 31.095, coverageRadius: 3800 },
+  { id: 'CELL-2365', count: 0, lastSeen: '—', district: '松江区', longitude: 121.177, latitude: 30.986, coverageRadius: 3400 },
+  { id: 'CELL-9142', count: 0, lastSeen: '—', district: '奉贤区', longitude: 121.572, latitude: 30.875, coverageRadius: 3600 },
+  { id: 'CELL-3701', count: 0, lastSeen: '—', district: '金山区', longitude: 121.255, latitude: 30.805, coverageRadius: 4200 },
+]
+
+function getSituationCellPalette(count, maxCount) {
+  if (count <= 0) {
+    return {
+      baseColor: Color.fromCssColorString('#171C21'),
+      edgeColor: Color.fromCssColorString('#343D45'),
+      fillAlpha: 0.72,
+    }
+  }
+
+  const intensity = Math.pow(Math.min(count / Math.max(maxCount, 1), 1), 0.72)
+  const midpoint = 0.56
+  const interpolate = (lowHex, middleHex, highHex) => {
+    const low = Color.fromCssColorString(lowHex)
+    const middle = Color.fromCssColorString(middleHex)
+    const high = Color.fromCssColorString(highHex)
+    return intensity <= midpoint
+      ? Color.lerp(low, middle, intensity / midpoint, new Color())
+      : Color.lerp(middle, high, (intensity - midpoint) / (1 - midpoint), new Color())
+  }
+
+  return {
+    baseColor: interpolate('#4CC9FF', '#147DD8', '#083A78'),
+    edgeColor: interpolate('#B7ECFF', '#45AEFF', '#1763A8'),
+    fillAlpha: 0.18 + intensity * 0.3,
+  }
+}
+
+function getSurfaceDistanceMeters(firstCell, secondCell) {
+  const earthRadius = 6_371_000
+  const firstLatitude = CesiumMath.toRadians(firstCell.latitude)
+  const secondLatitude = CesiumMath.toRadians(secondCell.latitude)
+  const latitudeDelta = secondLatitude - firstLatitude
+  const longitudeDelta = CesiumMath.toRadians(secondCell.longitude - firstCell.longitude)
+  const haversine = Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(firstLatitude) * Math.cos(secondLatitude) * Math.sin(longitudeDelta / 2) ** 2
+  return earthRadius * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine))
+}
+
+function buildNonOverlappingSituationCells(cells) {
+  return cells.map((cell) => {
+    const nearestDistance = cells.reduce((nearest, candidate) => {
+      if (candidate.id === cell.id) return nearest
+      return Math.min(nearest, getSurfaceDistanceMeters(cell, candidate))
+    }, Number.POSITIVE_INFINITY)
+    const nonOverlappingRadius = Number.isFinite(nearestDistance)
+      ? nearestDistance * 0.43
+      : cell.coverageRadius
+    return {
+      ...cell,
+      displayRadius: Math.min(cell.coverageRadius, nonOverlappingRadius),
+    }
+  })
+}
+
 function BarChart({ values }) {
   const ref = useRef(null)
   useEffect(() => {
     const chart = echarts.init(ref.current, null, { renderer: 'canvas' })
+    const currentHour = new Date().getHours()
+    const labels = values.map((_, index) => `${String((currentHour - values.length + index + 1 + 24) % 24).padStart(2, '0')}:00`)
     chart.setOption({
       animationDuration: 450,
-      grid: { left: 38, right: 12, top: 22, bottom: 30 },
-      tooltip: { trigger: 'axis', backgroundColor: 'rgba(11,19,43,.95)', borderColor: '#2DA8FF', textStyle: { color: '#E7FCFF', fontSize: 11 } },
-      xAxis: { type: 'category', data: values.map((_, i) => `${String(i).padStart(2, '0')}:00`), axisLine: { lineStyle: { color: '#294553' } }, axisTick: { show: false }, axisLabel: { color: '#718e9b', fontSize: 10, interval: 2 } },
-      yAxis: { type: 'value', axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#718e9b', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(81,133,151,.12)' } } },
-      series: [{ type: 'bar', data: values, barMaxWidth: 14, itemStyle: { borderRadius: [2, 2, 0, 0], color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{ offset: 0, color: '#2DA8FF' }, { offset: 1, color: 'rgba(28,37,65,.42)' }]) }, emphasis: { itemStyle: { color: '#D9F1FF' } } }],
+      animationEasing: 'cubicOut',
+      textStyle: { fontFamily: '"Microsoft YaHei", "微软雅黑", sans-serif' },
+      grid: { left: 48, right: 44, top: 44, bottom: 34, containLabel: true },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(76,201,255,.055)' } },
+        backgroundColor: 'rgba(7,20,44,.68)',
+        borderColor: 'rgba(134,211,255,.48)',
+        padding: [8, 10],
+        textStyle: { color: '#E7FCFF', fontSize: 12 },
+        extraCssText: 'border-radius:8px;box-shadow:inset 0 1px rgba(255,255,255,.18),0 10px 28px rgba(0,7,24,.34),0 0 16px rgba(76,201,255,.08);backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25);',
+        formatter: ([point]) => `${point.axisValue}<br/><strong style="color:#78d6ff;font-size:15px">${point.value}</strong> 个终端`,
+      },
+      xAxis: {
+        type: 'category',
+        data: labels,
+        axisLine: { lineStyle: { color: 'rgba(105,159,187,.28)' } },
+        axisTick: { show: false },
+        axisLabel: { color: '#7895a8', fontSize: 10, interval: 2, margin: 12 },
+      },
+      yAxis: {
+        type: 'value',
+        name: '终端数 / 个',
+        nameLocation: 'end',
+        nameGap: 12,
+        nameRotate: 0,
+        nameTextStyle: { color: '#6f8fa2', fontSize: 10, align: 'right', padding: 0 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: '#6f8fa2', fontSize: 10 },
+        splitLine: { lineStyle: { color: 'rgba(102,153,181,.1)', type: 'dashed' } },
+      },
+      series: [{
+        name: '检测终端',
+        type: 'bar',
+        data: values,
+        barMaxWidth: 15,
+        itemStyle: {
+          borderRadius: [2, 2, 0, 0],
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: '#5CC8FF' },
+            { offset: 0.45, color: '#168BFF' },
+            { offset: 1, color: 'rgba(22,139,255,.18)' },
+          ]),
+        },
+        emphasis: { itemStyle: { color: '#BDEBFF', shadowBlur: 12, shadowColor: 'rgba(76,201,255,.4)' } },
+        markLine: {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { color: 'rgba(126,178,205,.34)', type: 'dashed' },
+          label: {
+            color: '#7895a8',
+            fontSize: 10,
+            position: 'insideEndTop',
+            distance: 6,
+            formatter: '均值 34',
+          },
+          data: [{ yAxis: Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) }],
+        },
+      }],
     })
     const observer = new ResizeObserver(() => chart.resize())
     observer.observe(ref.current)
     return () => { observer.disconnect(); chart.dispose() }
   }, [values])
-  return <div ref={ref} className="bar-chart" aria-label="过去 24 小时每小时检测终端数量柱状图" />
+  return <div ref={ref} className="bar-chart" role="img" aria-label="过去 24 小时每小时检测终端数量柱状图，峰值为每小时 71 个终端" />
 }
 
-function HexSituationMap() {
-  const counts = [0, 2, 7, 14, 4, 0, 3, 22, 31, 18, 6, 0, 1, 11, 27, 39, 16, 5, 0, 4, 8, 12, 3, 0]
+function SituationGlobe({ cellData, selectedCells, onToggle, onClearSelection }) {
+  const mountRef = useRef(null)
+  const viewerRef = useRef(null)
+  const entityRefs = useRef(new globalThis.Map())
+  const toggleRef = useRef(onToggle)
+  const [loading, setLoading] = useState(true)
+  const nearCellRange = 70_000
+  const selectedCellRange = 1_200_000
+  const displayCells = useMemo(
+    () => buildNonOverlappingSituationCells(cellData),
+    [cellData],
+  )
+  const maxCellCount = useMemo(
+    () => Math.max(...displayCells.map((cell) => cell.count), 1),
+    [displayCells],
+  )
+
+  useEffect(() => { toggleRef.current = onToggle }, [onToggle])
+
+  const moveCamera = (viewer, cell = null, immediate = false) => {
+    if (!viewer || viewer.isDestroyed()) return
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const duration = immediate || reducedMotion ? 0 : 0.9
+
+    if (cell) {
+      const target = Cartesian3.fromDegrees(cell.longitude, cell.latitude, 0)
+      const focusRadius = Math.max(cell.displayRadius, 800)
+      const cameraRange = Math.max(32_000, cell.displayRadius * 12)
+      viewer.camera.flyToBoundingSphere(
+        new BoundingSphere(target, focusRadius),
+        {
+          offset: new HeadingPitchRange(
+            CesiumMath.toRadians(5),
+            CesiumMath.toRadians(-84),
+            cameraRange,
+          ),
+          duration,
+          complete: () => viewer.scene.requestRender(),
+        },
+      )
+      return
+    }
+
+    viewer.camera.flyTo({
+      destination: Cartesian3.fromDegrees(
+        121.485,
+        31.180,
+        260_000,
+      ),
+      orientation: {
+        heading: 0,
+        pitch: CesiumMath.toRadians(-90),
+        roll: 0,
+      },
+      duration,
+    })
+  }
+
+  useEffect(() => {
+    const mount = mountRef.current
+    if (!mount) return undefined
+    let disposed = false
+    let resizeObserver = null
+    let initialiseTimer = null
+    let creditObserver = null
+    let removeCameraMoveEndListener = null
+
+    const initialise = async () => {
+      if (disposed) return
+      if (mount.clientWidth < 2 || mount.clientHeight < 2) {
+        initialiseTimer = window.setTimeout(initialise, 120)
+        return
+      }
+
+      const viewer = new Viewer(mount, {
+        animation: false,
+        baseLayer: false,
+        baseLayerPicker: false,
+        fullscreenButton: false,
+        geocoder: false,
+        homeButton: false,
+        infoBox: false,
+        navigationHelpButton: false,
+        sceneModePicker: false,
+        selectionIndicator: false,
+        timeline: false,
+        scene3DOnly: true,
+        shouldAnimate: false,
+        orderIndependentTranslucency: false,
+        requestRenderMode: true,
+        maximumRenderTimeChange: Number.POSITIVE_INFINITY,
+        contextOptions: {
+          webgl: {
+            alpha: false,
+            antialias: true,
+            preserveDrawingBuffer: false,
+            powerPreference: 'high-performance',
+          },
+        },
+      })
+      if (disposed) {
+        viewer.destroy()
+        return
+      }
+
+      viewerRef.current = viewer
+      viewer.useBrowserRecommendedResolution = false
+      viewer.resolutionScale = Math.min(Math.max(window.devicePixelRatio || 1, 1.2), 1.5)
+      viewer.scene.highDynamicRange = false
+      viewer.scene.postProcessStages.fxaa.enabled = true
+      viewer.scene.msaaSamples = 2
+      viewer.scene.shadowMap.enabled = false
+      viewer.scene.globe.depthTestAgainstTerrain = true
+      viewer.scene.globe.showGroundAtmosphere = true
+      viewer.scene.fog.enabled = false
+      viewer.scene.skyBox.show = true
+      viewer.scene.skyAtmosphere.show = true
+      viewer.scene.sun.show = false
+      viewer.scene.moon.show = false
+      viewer.scene.screenSpaceCameraController.minimumZoomDistance = 1_800
+      viewer.scene.screenSpaceCameraController.maximumZoomDistance = 36_000_000
+      const lightOrigin = Cartesian3.normalize(Cartesian3.fromDegrees(58, 48, 1), new Cartesian3())
+      viewer.scene.light = new DirectionalLight({
+        direction: Cartesian3.negate(lightOrigin, new Cartesian3()),
+        color: Color.fromCssColorString('#D8ECFF'),
+        intensity: EARTH_LIGHT_INTENSITY,
+      })
+      viewer.scene.atmosphere.dynamicLighting = DynamicAtmosphereLightingType.SCENE_LIGHT
+      viewer.scene.globe.dynamicAtmosphereLighting = false
+      viewer.scene.globe.dynamicAtmosphereLightingFromSun = false
+      applyEarthRenderingProfile(viewer, true)
+      const bloom = viewer.scene.postProcessStages.bloom
+      if (bloom?.uniforms) {
+        bloom.enabled = false
+        bloom.uniforms.glowOnly = false
+        bloom.uniforms.contrast = 112
+        bloom.uniforms.brightness = -0.72
+        bloom.uniforms.delta = 1
+        bloom.uniforms.sigma = 2.2
+        bloom.uniforms.stepSize = 1
+      }
+
+      const keepGlobalViewCentered = () => {
+        if (disposed || viewer.isDestroyed()) return
+        const cameraPosition = viewer.camera.positionCartographic
+        if (!cameraPosition || cameraPosition.height < 4_000_000) return
+        const centeredPitch = CesiumMath.toRadians(-90)
+        if (Math.abs(viewer.camera.pitch - centeredPitch) < CesiumMath.toRadians(0.25)) return
+        viewer.camera.setView({
+          destination: Cartesian3.fromRadians(
+            cameraPosition.longitude,
+            cameraPosition.latitude,
+            cameraPosition.height,
+          ),
+          orientation: {
+            heading: 0,
+            pitch: centeredPitch,
+            roll: 0,
+          },
+        })
+        viewer.scene.requestRender()
+      }
+      removeCameraMoveEndListener = viewer.camera.moveEnd.addEventListener(keepGlobalViewCentered)
+
+      const creditContainer = viewer.cesiumWidget.creditContainer
+      const cleanCesiumCredits = () => {
+        const expandLink = creditContainer?.querySelector('.cesium-credit-expand-link')
+        if (expandLink && expandLink.textContent !== '地图数据来源') expandLink.textContent = '地图数据来源'
+        creditContainer?.querySelectorAll('.cesium-credit-wrapper').forEach((wrapper) => {
+          if (wrapper.textContent.includes('default ion access token')) wrapper.remove()
+        })
+      }
+      cleanCesiumCredits()
+      if (creditContainer) {
+        creditObserver = new MutationObserver(cleanCesiumCredits)
+        creditObserver.observe(creditContainer, { childList: true, subtree: true })
+      }
+
+      const ionToken = import.meta.env.VITE_CESIUM_ION_TOKEN?.trim()
+      if (ionToken) Ion.defaultAccessToken = ionToken
+      let imageryProvider
+      let isOfflineFallback = false
+      try {
+        imageryProvider = await createWorldImageryAsync({ style: IonWorldImageryStyle.AERIAL })
+      } catch (error) {
+        console.warn('态势地球高清影像加载失败，已切换到内置离线底图。', error)
+        isOfflineFallback = true
+        imageryProvider = await TileMapServiceImageryProvider.fromUrl(
+          buildModuleUrl('Assets/Textures/NaturalEarthII'),
+        )
+      }
+      if (disposed || viewer.isDestroyed()) {
+        if (!viewer.isDestroyed()) viewer.destroy()
+        return
+      }
+      const imageryLayer = viewer.imageryLayers.addImageryProvider(imageryProvider)
+      applyEarthDetailProfile(viewer, imageryLayer, isOfflineFallback, true)
+
+      displayCells.forEach((cell) => {
+        const coordinates = createHexagonCoordinates(cell.longitude, cell.latitude, cell.displayRadius)
+        const zero = cell.count === 0
+        const {
+          baseColor,
+          edgeColor,
+          fillAlpha,
+        } = getSituationCellPalette(cell.count, maxCellCount)
+        const entity = viewer.entities.add({
+          id: `situation-cell-${cell.id}`,
+          position: Cartesian3.fromDegrees(cell.longitude, cell.latitude, CELL_HIGHLIGHT_HEIGHT + 420),
+          polygon: {
+            show: false,
+            hierarchy: new PolygonHierarchy(createHexagonPositions(coordinates)),
+            material: baseColor.withAlpha(fillAlpha),
+            perPositionHeight: true,
+            outline: false,
+            distanceDisplayCondition: new DistanceDisplayCondition(0, nearCellRange),
+          },
+          polyline: {
+            show: false,
+            positions: createHexagonPositions(coordinates, CELL_HIGHLIGHT_HEIGHT + 50, true),
+            width: 1.5,
+            material: new PolylineGlowMaterialProperty({
+              glowPower: 0.02,
+              color: edgeColor.withAlpha(zero ? 0.66 : 0.72),
+            }),
+            distanceDisplayCondition: new DistanceDisplayCondition(0, nearCellRange),
+          },
+          label: {
+            show: false,
+            text: String(cell.count),
+            font: '600 13px "Microsoft YaHei", "PingFang SC", sans-serif',
+            fillColor: Color.fromCssColorString(zero ? '#68737B' : '#C5DBE7'),
+            outlineColor: Color.fromCssColorString('#03101E'),
+            outlineWidth: 3,
+            style: LabelStyle.FILL_AND_OUTLINE,
+            horizontalOrigin: HorizontalOrigin.CENTER,
+            verticalOrigin: VerticalOrigin.CENTER,
+            showBackground: false,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            distanceDisplayCondition: new DistanceDisplayCondition(0, nearCellRange),
+          },
+        })
+        entityRefs.current.set(cell.id, {
+          entity,
+          cell,
+          baseColor,
+          edgeColor,
+          fillAlpha,
+          zero,
+        })
+      })
+
+      viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_DOUBLE_CLICK)
+      viewer.cesiumWidget.screenSpaceEventHandler.setInputAction((movement) => {
+        const picked = viewer.scene.pick(movement.position)
+        const entityId = `${picked?.id?.id ?? ''}`
+        if (entityId.startsWith('situation-cell-')) {
+          toggleRef.current?.(entityId.slice('situation-cell-'.length))
+        }
+      }, ScreenSpaceEventType.LEFT_CLICK)
+      viewer.cesiumWidget.screenSpaceEventHandler.setInputAction((movement) => {
+        const picked = viewer.scene.pick(movement.endPosition)
+        mount.style.cursor = `${picked?.id?.id ?? ''}`.startsWith('situation-cell-') ? 'pointer' : 'grab'
+      }, ScreenSpaceEventType.MOUSE_MOVE)
+
+      resizeObserver = new ResizeObserver(() => {
+        if (!viewer.isDestroyed() && mount.clientWidth > 1 && mount.clientHeight > 1) {
+          viewer.resize()
+          viewer.scene.requestRender()
+        }
+      })
+      resizeObserver.observe(mount)
+      moveCamera(viewer, null, true)
+      setLoading(false)
+      viewer.scene.requestRender()
+    }
+
+    initialise().catch((error) => {
+      console.error('态势地球初始化失败', error)
+      if (!disposed) setLoading(false)
+    })
+
+    return () => {
+      disposed = true
+      window.clearTimeout(initialiseTimer)
+      resizeObserver?.disconnect()
+      creditObserver?.disconnect()
+      removeCameraMoveEndListener?.()
+      if (viewerRef.current && !viewerRef.current.isDestroyed()) viewerRef.current.destroy()
+      viewerRef.current = null
+      entityRefs.current.clear()
+    }
+  }, [displayCells, maxCellCount])
+
+  useEffect(() => {
+    const viewer = viewerRef.current
+    if (!viewer || viewer.isDestroyed() || loading) return
+    entityRefs.current.forEach(({
+      entity,
+      cell,
+      baseColor,
+      edgeColor,
+      fillAlpha,
+      zero,
+    }) => {
+      const selected = selectedCells.includes(cell.id)
+      entity.polygon.show = selected
+      entity.polygon.material = selected
+        ? zero
+          ? baseColor.withAlpha(fillAlpha)
+          : baseColor.withAlpha(Math.min(fillAlpha + 0.08, 0.58))
+        : baseColor.withAlpha(fillAlpha)
+      entity.polygon.distanceDisplayCondition = new DistanceDisplayCondition(
+        0,
+        selected ? selectedCellRange : nearCellRange,
+      )
+      entity.polyline.width = selected ? 3.2 : 1.25
+      entity.polyline.show = selected
+      entity.polyline.material = new PolylineGlowMaterialProperty({
+        glowPower: selected ? 0.22 : 0.02,
+        color: selected
+          ? Color.fromCssColorString('#70DAFF').withAlpha(0.96)
+          : edgeColor.withAlpha(zero ? 0.66 : 0.72),
+      })
+      entity.polyline.distanceDisplayCondition = new DistanceDisplayCondition(
+        0,
+        selected ? selectedCellRange : nearCellRange,
+      )
+      entity.label.show = selected
+      entity.label.text = `${cell.id}\n次数：${cell.count}`
+      entity.label.font = '600 14px "Microsoft YaHei", "PingFang SC", sans-serif'
+      entity.label.horizontalOrigin = HorizontalOrigin.CENTER
+      entity.label.verticalOrigin = VerticalOrigin.CENTER
+      entity.label.pixelOffset = new Cartesian2(0, 0)
+      entity.label.outlineWidth = 4
+      entity.label.distanceDisplayCondition = new DistanceDisplayCondition(
+        0,
+        selected ? selectedCellRange : nearCellRange,
+      )
+      entity.label.scale = 1
+      entity.label.fillColor = Color.fromCssColorString(zero ? '#A1ABB1' : '#FFFFFF')
+    })
+    const selected = displayCells.find((cell) => cell.id === selectedCells.at(-1))
+    moveCamera(viewer, selected ?? null)
+    viewer.scene.requestRender()
+  }, [displayCells, loading, selectedCells])
+
   return (
-    <div className="hex-map" aria-label="过去 24 小时小区检测次数蜂窝地图">
-      <div className="street-grid" />
-      <div className="hex-field">
-        {counts.map((count, index) => <button key={index} className={`hex-cell ${count === 0 ? 'is-zero' : ''} ${count > 25 ? 'is-hot' : ''}`}><span>{count}</span></button>)}
+    <div className="situation-globe-shell">
+      <div
+        ref={mountRef}
+        className="situation-cesium-map"
+        role="application"
+        aria-label="上海监测区域三维地球小区地图；未选择时隐藏全部小区，使用右侧列表选择后持续显示每个已选小区的 ID 与过去24小时检测次数；支持多选联动"
+      />
+      {loading ? <div className="cesium-loading"><span /><small>正在加载小区地理态势…</small></div> : null}
+      <div className="situation-globe-controls" aria-label="地球地图控制">
+        <button
+          type="button"
+          className="situation-clear-selection"
+          onClick={onClearSelection}
+          disabled={!selectedCells.length}
+          aria-label={`取消已选择的 ${selectedCells.length} 个小区`}
+          title="取消已选择小区并保留当前地图位置"
+        >
+          <X size={14} aria-hidden="true" />
+          <span>取消选择</span>
+          <b>{selectedCells.length}</b>
+        </button>
+        <IconButton label="放大地图" icon={Plus} onClick={() => viewerRef.current?.camera.moveForward(36_000)} />
+        <IconButton label="缩小地图" icon={Minus} onClick={() => viewerRef.current?.camera.moveBackward(36_000)} />
+        <IconButton
+          label="复位小区全景"
+          icon={RotateCcw}
+          onClick={() => moveCamera(viewerRef.current, null)}
+        />
       </div>
-      <div className="hex-map-legend"><span><i className="cool" />0</span><span><i className="warm" />1–20</span><span><i className="hot" />20+</span><strong>检测次数 / 24 h</strong></div>
     </div>
   )
 }
 
 function SituationDashboard() {
-  const events = terminals.concat(terminals.slice(0, 3).map((item, index) => ({ ...item, id: `UT-A${index}F72${index}`, time: `0${9 - index}:2${index}:18`, active: false })))
+  const [terminalQuery, setTerminalQuery] = useState('')
+  const [cellQuery, setCellQuery] = useState('')
+  const [selectedCells, setSelectedCells] = useState([])
+  const [trendExpanded, setTrendExpanded] = useState(true)
+  const cellListRef = useRef(null)
+  const terminalEvents = useMemo(
+    () => {
+      const normalizedQuery = terminalQuery.trim().toLowerCase()
+      return situationTerminals.filter((item) => (
+        (selectedCells.length === 0 || selectedCells.includes(item.cellId))
+        && item.id.toLowerCase().includes(normalizedQuery)
+      ))
+    },
+    [selectedCells, terminalQuery],
+  )
+  const visibleCells = useMemo(
+    () => situationCells
+      .filter((item) => item.id.toLowerCase().includes(cellQuery.trim().toLowerCase())),
+    [cellQuery],
+  )
+  const toggleCell = (cellId) => {
+    setSelectedCells((current) => (
+      current.includes(cellId)
+        ? current.filter((id) => id !== cellId)
+        : [...current, cellId]
+    ))
+  }
+
+  useEffect(() => {
+    const latestSelectedCell = selectedCells.at(-1)
+    if (!latestSelectedCell) return
+    const selectedRow = cellListRef.current?.querySelector(`[data-cell-id="${latestSelectedCell}"]`)
+    selectedRow?.scrollIntoView({
+      block: 'nearest',
+      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    })
+  }, [selectedCells])
+
   return (
-    <div className="situation-layout dashboard-page">
-      <div className="kpi-strip">
-        <article><span className="kpi-icon"><Wifi size={18} /></span><div><small>24H 检测终端</small><strong>286</strong><em>+18.4%</em></div></article>
-        <article><span className="kpi-icon"><Box size={18} /></span><div><small>解析小区</small><strong>42</strong><em>+6 今日新增</em></div></article>
-        <article><span className="kpi-icon"><Satellite size={18} /></span><div><small>有效卫星过顶</small><strong>118</strong><em>覆盖率 96.8%</em></div></article>
-        <article><span className="kpi-icon warning"><Bell size={18} /></span><div><small>异常告警</small><strong>07</strong><em className="amber-text">2 待确认</em></div></article>
-      </div>
-      <Panel className="trend-panel" title="终端检测趋势" eyebrow="最近 24 小时" icon={ChartNoAxesCombined} action={<LiquidButton icon={SlidersHorizontal}>过去 24 小时</LiquidButton>}>
-        <BarChart values={hourlyDetections} />
-      </Panel>
-      <Panel className="events-panel" title="终端时间序列" eyebrow="检测事件" icon={Activity} action={<span className="count-badge">286</span>}>
-        <div className="event-list">
-          {events.map((event, index) => <div className="event-row" key={`${event.id}-${index}`}><span className="event-time">{event.time}</span><i className={index < 3 ? 'is-live' : ''} /><div><strong>{event.id}</strong><small>{event.satellite} · {event.down} / {event.up}</small></div><ChevronRight size={14} /></div>)}
+    <div className={`situation-layout dashboard-page ${trendExpanded ? 'is-trend-expanded' : 'is-trend-collapsed'}`}>
+      <Panel
+        className="events-panel situation-terminal-panel"
+        title="检测终端"
+        action={<span className="count-badge">{terminalEvents.length} 个</span>}
+      >
+        <label className="situation-search">
+          <Search size={14} aria-hidden="true" />
+          <span className="sr-only">搜索终端 ID</span>
+          <input value={terminalQuery} onChange={(event) => setTerminalQuery(event.target.value)} placeholder="搜索终端 ID" />
+        </label>
+        <div className="situation-table-head terminal-head" aria-hidden="true">
+          <span>检测时间 ↓</span><span>终端 ID</span><span>小区 ID</span><span>链路 ID</span>
+        </div>
+        <div className="event-list situation-terminal-list">
+          {terminalEvents.map((event, index) => (
+            <article className="event-row situation-terminal-row" key={event.id}>
+              <span className="event-time">{event.time}</span>
+              <div className="terminal-identity">
+                <span className={`terminal-state ${index < 3 ? 'is-live' : ''}`} aria-hidden="true" />
+                <strong>{event.id}</strong>
+              </div>
+              <span className="terminal-cell-id">{event.cellId}</span>
+              <span className="terminal-link-id">{event.satellite}</span>
+            </article>
+          ))}
+          {terminalEvents.length === 0 ? (
+            <div className="situation-empty">
+              {selectedCells.length
+                ? terminalQuery.trim() ? '所选小区未找到匹配终端' : '所选小区暂无检测终端'
+                : '未找到匹配的终端'}
+            </div>
+          ) : null}
         </div>
       </Panel>
-      <Panel className="hex-panel" title="小区热度态势" eyebrow="六边形小区活动" icon={MapIcon} action={<span className="mode-chip">上海 · 24 小时</span>}>
-        <HexSituationMap />
+
+      <Panel
+        className="hex-panel situation-hex-panel"
+        title="小区地理态势"
+        action={<span className="mode-chip"><MapIcon size={13} />上海 · 24 小时</span>}
+      >
+        <SituationGlobe
+          cellData={situationCells}
+          selectedCells={selectedCells}
+          onToggle={toggleCell}
+          onClearSelection={() => setSelectedCells([])}
+        />
       </Panel>
-      <Panel className="cell-rank-panel" title="小区检测排行" eyebrow="活跃小区" icon={Box}>
-        <div className="rank-list">
-          {[['CELL-3107', 92, 39], ['CELL-1842', 78, 31], ['CELL-5096', 65, 27], ['CELL-2714', 44, 18], ['CELL-6639', 31, 12]].map(([id, percent, count], index) => <div className="rank-row" key={id}><span>{String(index + 1).padStart(2, '0')}</span><div><strong>{id}</strong><i><b style={{ width: `${percent}%` }} /></i></div><em>{count} 次</em></div>)}
+
+      <button
+        type="button"
+        className="spectrum-drawer-toggle situation-trend-toggle"
+        aria-controls="situation-trend-panel"
+        aria-expanded={trendExpanded}
+        aria-label={trendExpanded ? '收起终端检测趋势' : '展开终端检测趋势'}
+        title={trendExpanded ? '收起终端检测趋势' : '展开终端检测趋势'}
+        onClick={() => setTrendExpanded((expanded) => !expanded)}
+      >
+        {trendExpanded
+          ? <ChevronDown size={20} strokeWidth={2} aria-hidden="true" />
+          : <ChevronUp size={20} strokeWidth={2} aria-hidden="true" />}
+      </button>
+
+      <Panel
+        id="situation-trend-panel"
+        className="trend-panel situation-trend-panel"
+        title="终端检测趋势"
+        action={<span className="mode-chip"><StatusDot tone="cyan" />小时粒度</span>}
+      >
+        <BarChart values={hourlyDetections} />
+      </Panel>
+
+      <Panel
+        className="cell-rank-panel situation-cell-panel"
+        title="小区信息"
+        action={<span className="count-badge">{situationCells.length} 个</span>}
+      >
+        <label className="situation-search">
+          <Search size={14} aria-hidden="true" />
+          <span className="sr-only">搜索小区 ID</span>
+          <input value={cellQuery} onChange={(event) => setCellQuery(event.target.value)} placeholder="搜索小区 ID" />
+        </label>
+        <div className="situation-table-head cell-head" aria-hidden="true">
+          <span />
+          <span>小区 ID</span>
+          <span>地理位置</span>
+          <span>最后检测</span>
+          <span>24H 次数</span>
+        </div>
+        <div ref={cellListRef} className="rank-list situation-cell-list">
+          {visibleCells.map((cell) => (
+            <button
+              type="button"
+              data-cell-id={cell.id}
+              className={`rank-row situation-cell-row ${cell.count === 0 ? 'is-zero' : ''} ${selectedCells.includes(cell.id) ? 'is-selected' : ''}`}
+              key={cell.id}
+              onClick={() => toggleCell(cell.id)}
+              aria-pressed={selectedCells.includes(cell.id)}
+              aria-label={`${cell.id}，${cell.district}，最后检测 ${cell.lastSeen}，24 小时检测 ${cell.count} 次`}
+            >
+              <span className="cell-status-mark" aria-hidden="true" />
+              <strong className="cell-id">{cell.id}</strong>
+              <span className="cell-district">{cell.district}</span>
+              <time className="cell-last-seen">{cell.lastSeen}</time>
+              <em className="cell-count">{cell.count}<small> 次</small></em>
+            </button>
+          ))}
+          {visibleCells.length === 0 ? <div className="situation-empty">未找到匹配的小区</div> : null}
         </div>
       </Panel>
     </div>
