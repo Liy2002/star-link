@@ -66,6 +66,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { useRealtimeFeed } from './hooks/useRealtimeFeed.js'
+import UplinkMonitor from './UplinkMonitor.jsx'
 import {
   beamColors,
   cells,
@@ -82,7 +83,7 @@ const MONITORING_STATION_MARKER = `data:image/svg+xml;charset=utf-8,${encodeURIC
 
 const NAV_ITEMS = [
   { id: 'downlink', label: '下行监测', icon: Satellite },
-  { id: 'uplink', label: '上行测向', icon: Crosshair },
+  { id: 'uplink', label: '上行监测', icon: Crosshair },
   { id: 'situation', label: '态势管理', icon: ChartNoAxesCombined },
 ]
 
@@ -636,6 +637,7 @@ function CesiumGlobe({ selectedIds, selectedCell, visibleSatelliteIds, monitorin
   const mountRef = useRef(null)
   const viewerRef = useRef(null)
   const naturalLayerRef = useRef(null)
+  const offlineLayerRef = useRef(null)
   const osmLayerRef = useRef(null)
   const offlineFallbackRef = useRef(false)
   const satelliteEntitiesRef = useRef(new globalThis.Map())
@@ -767,34 +769,44 @@ function CesiumGlobe({ selectedIds, selectedCell, visibleSatelliteIds, monitorin
       const ionToken = import.meta.env.VITE_CESIUM_ION_TOKEN?.trim()
       if (ionToken) Ion.defaultAccessToken = ionToken
 
-      let globalProvider
-      let isOfflineFallback = false
+      const offlineProvider = await TileMapServiceImageryProvider.fromUrl(
+        buildModuleUrl('Assets/Textures/NaturalEarthII'),
+      )
+      let globalProvider = null
       try {
         globalProvider = await createWorldImageryAsync({
           style: IonWorldImageryStyle.AERIAL,
         })
       } catch (error) {
-        console.warn('Cesium 高清地球影像加载失败，已切换到内置离线底图。', error)
-        isOfflineFallback = true
-        globalProvider = await TileMapServiceImageryProvider.fromUrl(
-          buildModuleUrl('Assets/Textures/NaturalEarthII'),
-        )
+        console.warn('Cesium 高清地球影像加载失败，已保留内置离线底图。', error)
       }
       if (disposed || document.hidden || viewer.isDestroyed()) {
         if (!viewer.isDestroyed()) viewer.destroy()
         viewerRef.current = null
         return
       }
-      const globalLayer = viewer.imageryLayers.addImageryProvider(globalProvider)
+      const offlineLayer = viewer.imageryLayers.addImageryProvider(offlineProvider)
+      offlineLayer.show = modeRef.current !== 'city'
+      applyEarthDetailProfile(
+        viewer,
+        offlineLayer,
+        true,
+        modeRef.current !== 'city',
+      )
+      offlineLayerRef.current = offlineLayer
+
+      const globalLayer = globalProvider
+        ? viewer.imageryLayers.addImageryProvider(globalProvider)
+        : offlineLayer
       globalLayer.show = modeRef.current !== 'city'
       applyEarthDetailProfile(
         viewer,
         globalLayer,
-        isOfflineFallback,
+        !globalProvider,
         modeRef.current !== 'city',
       )
       naturalLayerRef.current = globalLayer
-      offlineFallbackRef.current = isOfflineFallback
+      offlineFallbackRef.current = !globalProvider
 
       const osmLayer = ImageryLayer.fromProviderAsync(
         Promise.resolve(new OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/' })),
@@ -1065,6 +1077,7 @@ function CesiumGlobe({ selectedIds, selectedCell, visibleSatelliteIds, monitorin
       removeCameraChangedListener?.()
       if (viewerRef.current && !viewerRef.current.isDestroyed()) viewerRef.current.destroy()
       viewerRef.current = null
+      offlineLayerRef.current = null
       offlineFallbackRef.current = false
       satelliteEntitiesRef.current.clear()
       beamEntitiesRef.current = []
@@ -1076,6 +1089,7 @@ function CesiumGlobe({ selectedIds, selectedCell, visibleSatelliteIds, monitorin
     if (!viewer || viewer.isDestroyed()) return
     if (osmLayerRef.current) osmLayerRef.current.show = mode === 'city'
     if (naturalLayerRef.current) naturalLayerRef.current.show = mode !== 'city'
+    if (offlineLayerRef.current) offlineLayerRef.current.show = mode !== 'city'
     if (viewer.scene.postProcessStages.bloom) viewer.scene.postProcessStages.bloom.enabled = false
     applyEarthRenderingProfile(viewer, mode !== 'city')
     applyEarthDetailProfile(
@@ -1788,7 +1802,7 @@ function MonitoringStationSelector({ stations, selectedStationId, reportCounts, 
   )
 }
 
-function TerminalsPanel({ results }) {
+function TerminalsPanel({ results, onLocate }) {
   const [query, setQuery] = useState('')
   const retainedTerminals = results
     .filter((terminal) => terminal.ageMinutes <= 24 * 60)
@@ -1811,13 +1825,30 @@ function TerminalsPanel({ results }) {
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索终端 ID" />
       </label>
       <div className="terminal-table" role="table" aria-label="终端检测结果">
-        <div className="terminal-table-head" role="row"><span>ID</span><span>上下行</span><span>出现时间</span></div>
+        <div className="terminal-table-head" role="row">
+          <span>ID</span><span>上下行</span><span>出现时间</span><span><span className="sr-only">定位操作</span></span>
+        </div>
         {filtered.map((terminal) => (
-          <div className={`terminal-row ${terminal.isActive ? 'is-active' : 'is-history'}`} role="row" key={terminal.id}>
-            <span className="terminal-identity"><strong><StatusDot tone={terminal.isActive ? 'cyan' : 'slate'} pulse={terminal.isActive} />{terminal.id}</strong><small>{terminal.satellite}</small></span>
-            <span className="terminal-link"><strong>{terminal.down}</strong><small>{terminal.up}</small></span>
-            <span className="terminal-time"><strong>{terminal.time}</strong><small>{formatAge(terminal.ageMinutes)}</small></span>
-          </div>
+            <div
+              className={`terminal-row ${terminal.isActive ? 'is-active' : 'is-history'}`}
+              role="row"
+              key={terminal.id}
+            >
+              <span className="terminal-identity"><strong><StatusDot tone={terminal.isActive ? 'cyan' : 'slate'} pulse={terminal.isActive} />{terminal.id}</strong><small>{terminal.satellite}</small></span>
+              <span className="terminal-link"><strong>{terminal.down}</strong><small>{terminal.up}</small></span>
+              <span className="terminal-time"><strong>{terminal.time}</strong><small>{formatAge(terminal.ageMinutes)}</small></span>
+              {terminal.isActive ? (
+                <button
+                  type="button"
+                  className="terminal-locate-button"
+                  aria-label={`定位分析终端 ${terminal.id}，进入上行监测`}
+                  title={`进入 ${terminal.id} 上行定位分析`}
+                  onClick={() => onLocate?.(terminal)}
+                >
+                  <LocateFixed size={20} aria-hidden="true" />
+                </button>
+              ) : <span className="terminal-locate-placeholder" aria-hidden="true" />}
+            </div>
         ))}
         {!filtered.length ? <div className="terminal-empty">未发现匹配的 24 小时留存终端</div> : null}
       </div>
@@ -1872,7 +1903,7 @@ function DownlinkDashboard({ realtime, onLocate }) {
     <div className={`downlink-grid dashboard-page ${panelsVisible ? 'are-panels-visible' : 'are-panels-hidden'} ${spectrumExpanded ? 'is-spectrum-expanded' : 'is-spectrum-collapsed'}`}>
       <div className="dashboard-column dashboard-column-left" aria-hidden={!panelsVisible}>
         <MonitoringStationSelector stations={monitoringStations} selectedStationId={selectedStationId} reportCounts={stationReportCounts} onSelect={selectStation} />
-        <TerminalsPanel key={selectedStationId ?? 'all-stations'} results={stationTerminals} />
+        <TerminalsPanel key={selectedStationId ?? 'all-stations'} results={stationTerminals} onLocate={onLocate} />
       </div>
 
       <div className="dashboard-column dashboard-column-center">
@@ -2123,8 +2154,48 @@ function buildNonOverlappingSituationCells(cells) {
   })
 }
 
-function BarChart({ values }) {
+function buildSituationCellTrend(cell) {
+  if (!cell) return hourlyDetections
+
+  const total = Math.max(0, Math.round(cell.count))
+  if (total === 0) return Array.from({ length: hourlyDetections.length }, () => 0)
+
+  const seed = Array.from(cell.id).reduce((sum, character) => sum + character.charCodeAt(0), 0)
+  const offset = seed % hourlyDetections.length
+  const weights = hourlyDetections.map((_, index) => {
+    const shiftedValue = hourlyDetections[(index + offset) % hourlyDetections.length]
+    const variation = 1 + (((seed + index * 17) % 9) - 4) * 0.03
+    return Math.max(1, shiftedValue * variation)
+  })
+  const weightTotal = weights.reduce((sum, value) => sum + value, 0)
+  const exactValues = weights.map((weight) => (weight / weightTotal) * total)
+  const values = exactValues.map(Math.floor)
+  const remainder = total - values.reduce((sum, value) => sum + value, 0)
+
+  exactValues
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((first, second) => second.fraction - first.fraction)
+    .slice(0, remainder)
+    .forEach(({ index }) => { values[index] += 1 })
+
+  return values
+}
+
+const SITUATION_CELL_TREND_AXIS_MAX = Math.max(
+  1,
+  ...situationCells
+    .filter((cell) => cell.count > 0)
+    .flatMap((cell) => buildSituationCellTrend(cell)),
+)
+
+function BarChart({ values, contextLabel = '全部小区', axisMax }) {
   const ref = useRef(null)
+  const average = values.length
+    ? values.reduce((sum, value) => sum + value, 0) / values.length
+    : 0
+  const averageLabel = Number.isInteger(average) ? `${average}` : average.toFixed(1)
+  const peak = Math.max(...values, 0)
+  const hasData = peak > 0
   useEffect(() => {
     const chart = echarts.init(ref.current, null, { renderer: 'canvas' })
     const currentHour = new Date().getHours()
@@ -2149,18 +2220,22 @@ function BarChart({ values }) {
         data: labels,
         axisLine: { lineStyle: { color: 'rgba(105,159,187,.28)' } },
         axisTick: { show: false },
-        axisLabel: { color: '#7895a8', fontSize: 10, interval: 2, margin: 12 },
+        axisLabel: { color: '#7895a8', fontSize: 12, interval: 2, margin: 12 },
       },
       yAxis: {
         type: 'value',
+        min: 0,
+        max: axisMax,
+        interval: axisMax ? 1 : undefined,
+        minInterval: 1,
         name: '终端数 / 个',
         nameLocation: 'end',
         nameGap: 12,
         nameRotate: 0,
-        nameTextStyle: { color: '#6f8fa2', fontSize: 10, align: 'right', padding: 0 },
+        nameTextStyle: { color: '#6f8fa2', fontSize: 12, align: 'right', padding: 0 },
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: '#6f8fa2', fontSize: 10 },
+        axisLabel: { color: '#6f8fa2', fontSize: 12 },
         splitLine: { lineStyle: { color: 'rgba(102,153,181,.1)', type: 'dashed' } },
       },
       series: [{
@@ -2186,17 +2261,34 @@ function BarChart({ values }) {
             fontSize: 10,
             position: 'insideEndTop',
             distance: 6,
-            formatter: '均值 34',
+            formatter: `均值 ${averageLabel}`,
           },
-          data: [{ yAxis: Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) }],
+          data: [{ yAxis: average }],
         },
       }],
     })
     const observer = new ResizeObserver(() => chart.resize())
     observer.observe(ref.current)
     return () => { observer.disconnect(); chart.dispose() }
-  }, [values])
-  return <div ref={ref} className="bar-chart" role="img" aria-label="过去 24 小时每小时检测终端数量柱状图，峰值为每小时 71 个终端" />
+  }, [average, averageLabel, axisMax, values])
+  return (
+    <div className={`bar-chart-shell ${hasData ? '' : 'is-empty'}`}>
+      <div
+        ref={ref}
+        className="bar-chart"
+        role="img"
+        aria-label={hasData
+          ? `${contextLabel}过去 24 小时每小时检测终端数量柱状图，峰值为每小时 ${peak} 个终端`
+          : `${contextLabel}过去 24 小时无终端检测数据`}
+      />
+      {!hasData ? (
+        <div className="trend-empty-state" aria-hidden="true">
+          <strong>暂无终端检测数据</strong>
+          <span>过去 24 小时检测次数为 0</span>
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 function SituationGlobe({ cellData, selectedCells, onToggle, onClearSelection }) {
@@ -2456,12 +2548,19 @@ function SituationGlobe({ cellData, selectedCells, onToggle, onClearSelection })
         const picked = viewer.scene.pick(movement.position)
         const entityId = `${picked?.id?.id ?? ''}`
         if (entityId.startsWith('situation-cell-')) {
-          toggleRef.current?.(entityId.slice('situation-cell-'.length))
+          const cellId = entityId.slice('situation-cell-'.length)
+          const cellEntry = entityRefs.current.get(cellId)
+          if (cellEntry) toggleRef.current?.(cellId)
         }
       }, ScreenSpaceEventType.LEFT_CLICK)
       viewer.cesiumWidget.screenSpaceEventHandler.setInputAction((movement) => {
         const picked = viewer.scene.pick(movement.endPosition)
-        mount.style.cursor = `${picked?.id?.id ?? ''}`.startsWith('situation-cell-') ? 'pointer' : 'grab'
+        const entityId = `${picked?.id?.id ?? ''}`
+        const cellId = entityId.startsWith('situation-cell-')
+          ? entityId.slice('situation-cell-'.length)
+          : null
+        const cellEntry = cellId ? entityRefs.current.get(cellId) : null
+        mount.style.cursor = cellEntry ? 'pointer' : 'grab'
       }, ScreenSpaceEventType.MOUSE_MOVE)
 
       resizeObserver = new ResizeObserver(() => {
@@ -2520,7 +2619,9 @@ function SituationGlobe({ cellData, selectedCells, onToggle, onClearSelection })
       entity.polyline.material = new PolylineGlowMaterialProperty({
         glowPower: selected ? 0.22 : 0.02,
         color: selected
-          ? Color.fromCssColorString('#70DAFF').withAlpha(0.96)
+          ? zero
+            ? edgeColor.withAlpha(0.92)
+            : Color.fromCssColorString('#70DAFF').withAlpha(0.96)
           : edgeColor.withAlpha(zero ? 0.66 : 0.72),
       })
       entity.polyline.distanceDisplayCondition = new DistanceDisplayCondition(
@@ -2552,7 +2653,7 @@ function SituationGlobe({ cellData, selectedCells, onToggle, onClearSelection })
         ref={mountRef}
         className="situation-cesium-map"
         role="application"
-        aria-label="上海监测区域三维地球小区地图；未选择时隐藏全部小区，使用右侧列表选择后持续显示每个已选小区的 ID 与过去24小时检测次数；支持多选联动"
+        aria-label="上海监测区域三维地球小区地图；每次仅可选择一个小区，选择后显示该小区的 ID 与过去24小时检测次数；灰显小区可在地图上显示，但没有终端检测趋势数据"
       />
       {loading ? <div className="cesium-loading"><span /><small>正在加载小区地理态势…</small></div> : null}
       <div className="situation-globe-controls" aria-label="地球地图控制">
@@ -2561,7 +2662,7 @@ function SituationGlobe({ cellData, selectedCells, onToggle, onClearSelection })
           className="situation-clear-selection"
           onClick={onClearSelection}
           disabled={!selectedCells.length}
-          aria-label={`取消已选择的 ${selectedCells.length} 个小区`}
+          aria-label="取消当前选择的小区"
           title="取消已选择小区并保留当前地图位置"
         >
           <X size={14} aria-hidden="true" />
@@ -2601,18 +2702,22 @@ function SituationDashboard() {
       .filter((item) => item.id.toLowerCase().includes(cellQuery.trim().toLowerCase())),
     [cellQuery],
   )
+  const trendCell = useMemo(
+    () => situationCells.find((item) => item.id === selectedCells[0]) ?? null,
+    [selectedCells],
+  )
+  const trendValues = useMemo(() => buildSituationCellTrend(trendCell), [trendCell])
   const toggleCell = (cellId) => {
-    setSelectedCells((current) => (
-      current.includes(cellId)
-        ? current.filter((id) => id !== cellId)
-        : [...current, cellId]
-    ))
+    const cell = situationCells.find((item) => item.id === cellId)
+    if (!cell) return
+    setTrendExpanded(true)
+    setSelectedCells((current) => (current[0] === cellId ? [] : [cellId]))
   }
 
   useEffect(() => {
-    const latestSelectedCell = selectedCells.at(-1)
-    if (!latestSelectedCell) return
-    const selectedRow = cellListRef.current?.querySelector(`[data-cell-id="${latestSelectedCell}"]`)
+    const selectedCell = selectedCells[0]
+    if (!selectedCell) return
+    const selectedRow = cellListRef.current?.querySelector(`[data-cell-id="${selectedCell}"]`)
     selectedRow?.scrollIntoView({
       block: 'nearest',
       behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
@@ -2632,7 +2737,7 @@ function SituationDashboard() {
           <input value={terminalQuery} onChange={(event) => setTerminalQuery(event.target.value)} placeholder="搜索终端 ID" />
         </label>
         <div className="situation-table-head terminal-head" aria-hidden="true">
-          <span>检测时间 ↓</span><span>终端 ID</span><span>小区 ID</span><span>链路 ID</span>
+          <span>检测时间 ↓</span><span>终端 ID</span><span>小区 ID</span><span>卫星 ID</span>
         </div>
         <div className="event-list situation-terminal-list">
           {terminalEvents.map((event, index) => (
@@ -2686,10 +2791,14 @@ function SituationDashboard() {
       <Panel
         id="situation-trend-panel"
         className="trend-panel situation-trend-panel"
-        title="终端检测趋势"
+        title={trendCell ? `终端检测趋势 · ${trendCell.id}` : '终端检测趋势'}
         action={<span className="mode-chip"><StatusDot tone="cyan" />小时粒度</span>}
       >
-        <BarChart values={hourlyDetections} />
+        <BarChart
+          values={trendValues}
+          contextLabel={trendCell ? `${trendCell.id} ` : '全部小区'}
+          axisMax={trendCell ? SITUATION_CELL_TREND_AXIS_MAX : undefined}
+        />
       </Panel>
 
       <Panel
@@ -2718,7 +2827,10 @@ function SituationDashboard() {
               key={cell.id}
               onClick={() => toggleCell(cell.id)}
               aria-pressed={selectedCells.includes(cell.id)}
-              aria-label={`${cell.id}，${cell.district}，最后检测 ${cell.lastSeen}，24 小时检测 ${cell.count} 次`}
+              aria-label={cell.count === 0
+                ? `${cell.id}，${cell.district}，过去 24 小时无检测记录；选择后在地图显示，终端检测趋势无数据`
+                : `${cell.id}，${cell.district}，最后检测 ${cell.lastSeen}，24 小时检测 ${cell.count} 次`}
+              title={cell.count === 0 ? `在地图显示 ${cell.id}；终端检测趋势暂无数据` : `查看 ${cell.id} 终端检测趋势`}
             >
               <span className="cell-status-mark" aria-hidden="true" />
               <strong className="cell-id">{cell.id}</strong>
@@ -2762,7 +2874,7 @@ function App() {
   const locateTerminal = (terminal) => {
     setTargetTerminal(terminal)
     navigate('uplink')
-    setToast(`已将 ${terminal.id} 加入上行测向任务`)
+    setToast(`已切换至 ${terminal.id} 上行定位分析`)
   }
 
   useEffect(() => {
@@ -2776,9 +2888,9 @@ function App() {
       <div className="space-backdrop" aria-hidden="true"><span /><span /><span /></div>
       <AppHeader current={current} onAlert={() => setToast('当前共有 2 条未确认异常告警')} />
       <NavRail current={current} onChange={navigate} expanded={navExpanded} onToggle={() => setNavExpanded((value) => !value)} />
-      <main id="main-content" className="main-content" tabIndex="-1">
+      <main id="main-content" className={`main-content ${current === 'uplink' ? 'is-uplink' : ''}`} tabIndex="-1">
         {current === 'downlink' ? <DownlinkDashboard realtime={realtime} onLocate={locateTerminal} /> : null}
-        {current === 'uplink' ? <UplinkDashboard terminal={targetTerminal} /> : null}
+        {current === 'uplink' ? <UplinkMonitor requestedTerminal={targetTerminal} /> : null}
         {current === 'situation' ? <SituationDashboard /> : null}
       </main>
       <footer className="status-bar">

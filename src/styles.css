@@ -2404,7 +2404,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 
 .terminals-panel .terminal-table-head,
 .terminals-panel .terminal-row {
-  grid-template-columns: minmax(108px, 1.15fr) minmax(70px, .7fr) minmax(118px, 1fr);
+  grid-template-columns: minmax(98px, 1.12fr) minmax(56px, .66fr) minmax(82px, .9fr) 44px;
   column-gap: 6px;
 }
 
@@ -2462,10 +2462,31 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   font-size: 12px;
 }
 
-/* Terminal results are read-only cards; keep rows and their containing panel visually static. */
-.terminals-panel,
-.terminals-panel .terminal-row {
-  transition: none;
+/* Explicit locate control: active terminals enter the matching uplink analysis. */
+.terminals-panel .terminal-locate-button {
+  justify-self: end;
+  align-self: center;
+  border-color: rgba(76, 201, 255, .42);
+  color: #4cc9ff;
+  background: rgba(22, 139, 255, .1);
+  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.terminals-panel .terminal-locate-button:hover {
+  color: #e7fbff;
+  border-color: rgba(76, 201, 255, .82);
+  background: rgba(22, 139, 255, .2);
+  box-shadow: 0 0 14px rgba(76, 201, 255, .16);
+}
+
+.terminals-panel .terminal-locate-button:focus-visible {
+  outline: 2px solid rgba(76, 201, 255, .9);
+  outline-offset: 2px;
+}
+
+.terminals-panel .terminal-locate-placeholder {
+  width: 44px;
+  height: 44px;
 }
 
 @media (max-width: 820px) {
@@ -2536,7 +2557,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 
   .terminals-panel .terminal-table-head,
   .terminals-panel .terminal-row {
-    grid-template-columns: minmax(92px, 1.1fr) minmax(62px, .7fr) minmax(100px, 1fr);
+    grid-template-columns: minmax(88px, 1fr) 52px minmax(72px, .9fr) 42px;
     column-gap: 4px;
   }
 }
@@ -3364,12 +3385,46 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   padding-top: 0;
 }
 
+.situation-trend-panel .bar-chart-shell {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 96px;
+}
+
 .situation-trend-panel .bar-chart {
   position: relative;
   inset: auto;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 96px;
+}
+
+.situation-trend-panel .bar-chart-shell.is-empty .bar-chart {
+  opacity: 0.42;
+}
+
+.trend-empty-state {
+  position: absolute;
+  z-index: 2;
+  inset: 44px 44px 34px 48px;
+  display: grid;
+  place-content: center;
+  gap: 7px;
+  text-align: center;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(22, 55, 91, 0.34), transparent 64%);
+}
+
+.trend-empty-state strong {
+  color: #8ea8b7;
+  font: 600 14px/1.3 Arial, "Microsoft YaHei", sans-serif;
+}
+
+.trend-empty-state span {
+  color: #5e7888;
+  font: 11px/1.3 Arial, "Microsoft YaHei", sans-serif;
 }
 
 .trend-insight {
@@ -3896,7 +3951,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
     filter: drop-shadow(0 0 10px rgba(76, 201, 255, 0.5));
   }
 
-  .situation-cell-row:hover {
+  .situation-cell-row:not(:disabled):hover {
     z-index: 3;
     border-color: rgba(103, 177, 255, 0.52);
     border-top-color: rgba(220, 240, 255, 0.58);
@@ -3916,7 +3971,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
       linear-gradient(165deg, rgba(151, 162, 179, 0.37), rgba(88, 100, 119, 0.32) 50%, rgba(45, 54, 70, 0.36));
   }
 
-  .situation-cell-row.is-zero:not(.is-selected):hover {
+  .situation-cell-row.is-zero:not(.is-selected):not(:disabled):hover {
     border-color: rgba(128, 142, 151, 0.34);
     border-top-color: rgba(194, 205, 212, 0.42);
     background:
